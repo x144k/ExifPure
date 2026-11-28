@@ -20,7 +20,7 @@ class AppContainer(context: Context) {
     // The init block below forces that first access on a background thread.
     val prefs = EncryptedPreferenceStorage(appContext)
     val mediaStore by lazy { MediaStoreDataSourceImpl(appContext.contentResolver) }
-    val exif by lazy { ExifDataSourceImpl(appContext.contentResolver) }
+    val exif by lazy { ExifDataSourceImpl(appContext) }
     val stripper by lazy { MetadataStripperImpl(appContext.contentResolver, prefs) }
 
     val repository by lazy {
