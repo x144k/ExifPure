@@ -1,6 +1,10 @@
 package com.pureframe.exif.ui.screens.lock
 
+import android.app.Activity
+import android.app.KeyguardManager
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
@@ -61,6 +65,41 @@ fun AppLockScreen(
     val prefs = remember { (context.applicationContext as ExifPureApplication).container.prefs }
 
     var status by remember { mutableStateOf<LockStatus>(LockStatus.Checking) }
+
+    // Turning the lock off without biometrics must still prove the user owns the
+    // device, so it goes through the device screen lock (PIN, pattern, password).
+    val credentialLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            prefs.appLockEnabled = false
+            onUnlock()
+        }
+    }
+
+    fun disableLockWithDeviceCredential() {
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        if (keyguard == null || !keyguard.isDeviceSecure) {
+            // No screen lock is set, so anyone holding the device already has full access.
+            prefs.appLockEnabled = false
+            onUnlock()
+            return
+        }
+        @Suppress("DEPRECATION") // BiometricPrompt cannot offer credential-only auth on all supported APIs.
+        val intent = keyguard.createConfirmDeviceCredentialIntent(
+            resources.getString(R.string.lock_disable),
+            resources.getString(R.string.lock_disable_confirm)
+        )
+        if (intent == null) {
+            status = LockStatus.Error(resources.getString(R.string.lock_unavailable))
+            return
+        }
+        try {
+            credentialLauncher.launch(intent)
+        } catch (_: RuntimeException) {
+            status = LockStatus.Error(resources.getString(R.string.lock_unavailable))
+        }
+    }
 
     // Holds the active prompt so we can cancel it on disposal or timeout,
     // and so stale callbacks from an orphaned prompt are ignored.
@@ -264,10 +303,7 @@ fun AppLockScreen(
                                 fontSize = 14.sp,
                                 textAlign = TextAlign.Center
                             )
-                            Button(onClick = {
-                                prefs.appLockEnabled = false
-                                onUnlock()
-                            }) {
+                            Button(onClick = { disableLockWithDeviceCredential() }) {
                                 Text(stringResource(R.string.lock_disable))
                             }
                         }

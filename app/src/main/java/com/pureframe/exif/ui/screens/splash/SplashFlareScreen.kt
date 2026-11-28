@@ -7,6 +7,8 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -163,9 +165,12 @@ fun SplashFlareScreen(
         onFinished()
     }
 
+    // A tap skips the animation; the full sequence still plays if left alone.
+    val skipInteraction = remember { MutableInteractionSource() }
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
+            .clickable(interactionSource = skipInteraction, indication = null, onClick = onFinished)
             .background(
                 Brush.verticalGradient(
                     colors = listOf(tealDark, tealMid, tealLight)

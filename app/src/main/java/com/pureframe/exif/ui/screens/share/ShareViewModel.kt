@@ -17,6 +17,10 @@ import com.pureframe.exif.data.model.Photo
 import com.pureframe.exif.data.model.StripMode
 import com.pureframe.exif.data.repository.PhotoRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.ensureActive
@@ -54,6 +58,13 @@ class ShareViewModel(
 
     private val isProcessing = AtomicBoolean(false)
 
+    /** Runs blocking provider queries so a hung provider cannot block [viewModelScope]. */
+    private val providerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onCleared() {
+        providerScope.cancel()
+    }
+
     fun startProcessing() {
         // Single concurrency gate: AtomicBoolean CAS. We intentionally do NOT
         // pre-check _uiState.value because that creates a TOCTOU race between
@@ -85,8 +96,15 @@ class ShareViewModel(
                             // that truly hangs may still consume an I/O thread until
                             // the underlying call returns. The timeout ensures the
                             // coroutine itself never stays alive indefinitely.
-                            withTimeout(10_000) {
-                                createPhotoFromUri(uri)
+                            // Provider calls block and ignore cancellation, so they run in a
+                            // separate scope. On timeout the coroutine stops waiting and
+                            // abandons the call instead of hanging the share screen.
+                            val pending = providerScope.async { createPhotoFromUri(uri) }
+                            try {
+                                withTimeout(PROVIDER_TIMEOUT_MS) { pending.await() }
+                            } catch (e: TimeoutCancellationException) {
+                                pending.cancel()
+                                throw e
                             }
                         } catch (e: TimeoutCancellationException) {
                             return@withContext ShareResult(
@@ -150,8 +168,10 @@ class ShareViewModel(
     }
 
     private fun createPhotoFromUri(uri: Uri): Photo {
+        val type = resolver.getType(uri)?.takeIf { it.startsWith("image/") }
+            ?: throw IllegalArgumentException("Shared item is not an image")
         var displayName = uri.lastPathSegment ?: "shared_image"
-        var mimeType = "image/jpeg"
+        var mimeType = type
         var size = 0L
         var width = 0
         var height = 0
@@ -297,5 +317,6 @@ class ShareViewModel(
     companion object {
         private const val TAG = "ShareViewModel"
         private const val MAX_URI_COUNT = 50
+        private const val PROVIDER_TIMEOUT_MS = 10_000L
     }
 }
