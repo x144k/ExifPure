@@ -1,5 +1,9 @@
 package com.pureframe.exif.ui.screens.detail
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import android.Manifest
 import android.content.Intent
 import android.text.format.Formatter
 import android.util.Log
@@ -193,6 +197,19 @@ class DetailViewModel(
         }
     }
 
+    /** Reads EXIF again, for example after the user grants location access. */
+    fun reloadExif() {
+        val p = _photo.value ?: return
+        viewModelScope.launch {
+            try {
+                _exif.value = repository.getExif(p)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Log.w(TAG, "Failed to reload EXIF: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+
     /** Toggles the favorite status of this photo. */
     fun toggleFavorite() {
         viewModelScope.launch(Dispatchers.IO) {
@@ -306,6 +323,13 @@ fun DetailScreen(
     val exported by viewModel.exported.collectAsStateWithLifecycle()
     val exportedExif by viewModel.exportedExif.collectAsStateWithLifecycle()
     val isFavorite by viewModel.isFavorite.collectAsStateWithLifecycle()
+
+    // Location access is requested only when the user taps "Allow" in the GPS row.
+    val mediaLocationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) viewModel.reloadExif()
+    }
 
     var selectedStripMode by rememberSaveable { mutableStateOf(viewModel.defaultStripMode) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -446,7 +470,12 @@ fun DetailScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // EXIF metadata
-                ExifCard(exif = exif)
+                ExifCard(
+                    exif = exif,
+                    onAllowLocation = {
+                        mediaLocationLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
+                    }
+                )
 
                 Spacer(modifier = Modifier.height(16.dp))
 
@@ -525,7 +554,7 @@ private fun InfoRow(label: String, value: String) {
 }
 
 @Composable
-private fun ExifCard(exif: ExifMetadata?) {
+private fun ExifCard(exif: ExifMetadata?, onAllowLocation: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -554,15 +583,7 @@ private fun ExifCard(exif: ExifMetadata?) {
                 ExifRow("Aperture", exif.fNumber)
                 ExifRow("ISO", exif.iso)
                 ExifRow("Focal Length", exif.focalLength)
-                ExifRow(
-                    "GPS",
-                    buildString {
-                        if (exif.gpsLatitude != null && exif.gpsLongitude != null) {
-                            append("${exif.gpsLatitude}, ${exif.gpsLongitude}")
-                            if (exif.gpsAltitude != null) append(" \u2022 ${exif.gpsAltitude}")
-                        }
-                    }.takeIf { it.isNotEmpty() }
-                )
+                LocationRow(exif = exif, onAllowLocation = onAllowLocation)
                 ExifRow(
                     "Orientation",
                     exif.orientation?.let {
@@ -584,6 +605,51 @@ private fun ExifCard(exif: ExifMetadata?) {
             }
         }
     }
+}
+
+@Composable
+private fun LocationRow(exif: ExifMetadata, onAllowLocation: () -> Unit) {
+    if (exif.hasLocation || !exif.locationHidden) {
+        ExifRow("GPS", formatLocation(exif))
+        return
+    }
+    // Without ACCESS_MEDIA_LOCATION, Android hides location, so "none" would be a guess.
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "GPS",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(0.4f)
+        )
+        Column(modifier = Modifier.weight(0.6f)) {
+            Text(
+                text = "Hidden by Android until you allow location access",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            TextButton(onClick = onAllowLocation, contentPadding = PaddingValues(0.dp)) {
+                Text("Allow")
+            }
+        }
+    }
+}
+
+/** Formats decimal coordinates with hemisphere letters, for example "37.77508° N, 122.41933° W". */
+private fun formatLocation(exif: ExifMetadata): String? {
+    val lat = exif.latitude ?: return null
+    val lon = exif.longitude ?: return null
+    val text = String.format(
+        Locale.US, "%.5f\u00B0 %s, %.5f\u00B0 %s",
+        kotlin.math.abs(lat), if (lat >= 0) "N" else "S",
+        kotlin.math.abs(lon), if (lon >= 0) "E" else "W"
+    )
+    val alt = exif.altitudeMeters ?: return text
+    return text + String.format(Locale.US, " \u2022 %.0f m", alt)
 }
 
 @Composable
@@ -707,7 +773,12 @@ private fun ComparisonCard(
             Spacer(modifier = Modifier.height(12.dp))
 
             val diffs = listOf(
-                Triple("GPS Location", original.gpsLatitude != null, clean.gpsLatitude != null),
+                // Raw GPS tags count as present even when Android redacted their values.
+                Triple(
+                    "GPS Location",
+                    original.hasLocation || original.gpsLatitude != null,
+                    clean.hasLocation || clean.gpsLatitude != null
+                ),
                 Triple(
                     "Camera Info",
                     original.make != null || original.model != null,

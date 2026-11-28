@@ -107,6 +107,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import android.util.Log
 import coil.compose.AsyncImage
 import com.pureframe.exif.ExifPureApplication
+import com.pureframe.exif.data.local.ExifDataSourceImpl
 import com.pureframe.exif.data.local.ExportErrors
 import com.pureframe.exif.data.model.Album
 import com.pureframe.exif.data.model.ExifSummary
@@ -576,7 +577,7 @@ class GalleryViewModel(
                                 newEntries[photo.id] = ExifSummary(
                                     photoId = photo.id,
                                     hasExif = meta.hasExif,
-                                    hasGps = meta.gpsLatitude != null,
+                                    hasGps = meta.hasLocation,
                                     cameraModel = meta.model
                                 )
                             } catch (e: Exception) {
@@ -604,6 +605,15 @@ class GalleryViewModel(
                 }
             }
         }
+    }
+
+    /**
+     * Discards cached GPS results and scans again. Called after the user grants
+     * location access, because earlier reads saw redacted location.
+     */
+    fun rescanExif() {
+        _exifCache.value = emptyMap()
+        if (_filterWithExif.value || _filterHasGps.value) ensureExifCache(force = true)
     }
 
     /** Updates the search query. */
@@ -856,6 +866,13 @@ fun GalleryScreen(
         if (grants.values.any { it }) viewModel.refresh()
     }
 
+    // Location access is requested only when the user asks for GPS information.
+    val mediaLocationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) viewModel.rescanExif()
+    }
+
     val intentSenderLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
@@ -1055,7 +1072,14 @@ fun GalleryScreen(
                         onFavoriteClick = { viewModel.toggleFavorite(it.id) },
                         onToggleShowFavoritesOnly = { viewModel.toggleShowFavoritesOnly() },
                         onToggleFilterWithExif = { viewModel.toggleFilterWithExif() },
-                        onToggleFilterHasGps = { viewModel.toggleFilterHasGps() }
+                        onToggleFilterHasGps = {
+                            if (!filterHasGps && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                                !ExifDataSourceImpl.hasMediaLocationPermission(context)
+                            ) {
+                                mediaLocationLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
+                            }
+                            viewModel.toggleFilterHasGps()
+                        }
                     )
                 }
             }
