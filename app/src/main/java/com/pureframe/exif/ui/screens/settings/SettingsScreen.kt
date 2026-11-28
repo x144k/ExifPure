@@ -47,6 +47,7 @@ import com.pureframe.exif.BuildConfig
 import com.pureframe.exif.ExifPureApplication
 import com.pureframe.exif.R
 import com.pureframe.exif.data.local.EncryptedPreferenceStorage
+import com.pureframe.exif.data.local.MetadataStripperImpl
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -192,11 +193,20 @@ fun SettingsScreen(
                     Spacer(Modifier.height(8.dp))
                     Button(
                         onClick = {
-                            prefs.outputDirName = outputDir
+                            val trimmed = outputDir.trim()
+                            // Reject names that export would silently replace with the default.
+                            val valid = MetadataStripperImpl.sanitizeOutputDir(trimmed) == trimmed
+                            if (valid) {
+                                prefs.outputDirName = trimmed
+                                outputDir = trimmed
+                            }
                             Toast.makeText(
                                 context,
-                                resources.getString(R.string.settings_save_location_confirmed),
-                                Toast.LENGTH_SHORT
+                                resources.getString(
+                                    if (valid) R.string.settings_save_location_confirmed
+                                    else R.string.settings_save_location_invalid
+                                ),
+                                Toast.LENGTH_LONG
                             ).show()
                         },
                         modifier = Modifier.align(Alignment.End)
@@ -309,7 +319,8 @@ private fun LockSettings() {
                     onResult(false)
                 }
                 override fun onAuthenticationFailed() {
-                    onResult(false)
+                    // Not final: the prompt stays open for another attempt. Errors
+                    // and cancellation arrive through onAuthenticationError.
                 }
             }
         )

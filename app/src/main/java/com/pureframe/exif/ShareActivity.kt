@@ -259,15 +259,9 @@ class ShareActivity : androidx.fragment.app.FragmentActivity() {
                 intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.addAll(it) }
             }
         }
-        return uris.filterIsInstance<Uri>().distinct().filter { uri ->
-            if (uri.scheme != "content") return@filter false
-            val mime = try {
-                contentResolver.getType(uri)
-            } catch (_: SecurityException) {
-                return@filter false
-            }
-            mime?.startsWith("image/") == true
-        }
+        // Only the scheme is checked here. The MIME type check calls into the
+        // sending app's provider, so ShareViewModel does it off the main thread.
+        return uris.filterIsInstance<Uri>().distinct().filter { it.scheme == "content" }
     }
 
     companion object {

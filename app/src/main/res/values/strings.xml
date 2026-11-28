@@ -23,6 +23,7 @@
     <string name="lock_auth_failed">Authentication failed. Setting not changed.</string>
     <string name="lock_no_strong_biometric">Strong biometric authentication is not available on this device.</string>
     <string name="lock_disable">Disable Lock</string>
+    <string name="lock_disable_confirm">Confirm your screen lock to turn off the app lock</string>
     <string name="lock_none_enrolled">No biometrics enrolled. Set up fingerprint or face unlock in device settings.</string>
     <string name="lock_unavailable">Biometric sensor is temporarily unavailable</string>
     <string name="lock_authenticating">Authenticating</string>
@@ -60,6 +61,7 @@
     <string name="settings_subdir_name">Subdirectory name</string>
     <string name="save">Save</string>
     <string name="settings_save_location_confirmed">Save location saved</string>
+    <string name="settings_save_location_invalid">Not saved. Use letters, numbers, spaces, dots, dashes or underscores, with / between folders.</string>
     <string name="settings_fallback_quality">Fallback Export Quality</string>
     <string name="settings_fallback_quality_desc">For WEBP and other formats that require re-encoding</string>
     <string name="settings_history">History</string>

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
 import android.Manifest
+import android.os.Build
 import android.content.Intent
 import android.text.format.Formatter
 import android.util.Log
@@ -158,8 +159,13 @@ class DetailViewModel(
     val isFavorite: StateFlow<Boolean> = _isFavorite.asStateFlow()
 
     // Preference delegates (cached in memory; persisted values loaded in init)
-    private var _defaultStripMode = StripMode.ALL
-    val defaultStripMode: StripMode get() = _defaultStripMode
+    /** The user's default strip mode, or null until it has loaded. */
+    private val _defaultStripMode = MutableStateFlow<StripMode?>(null)
+    val defaultStripMode: StateFlow<StripMode?> = _defaultStripMode.asStateFlow()
+
+    /** True when the photo no longer exists or cannot be read. */
+    private val _notFound = MutableStateFlow(false)
+    val notFound: StateFlow<Boolean> = _notFound.asStateFlow()
 
     private var _hapticEnabled = true
     val hapticEnabled: Boolean get() = _hapticEnabled
@@ -174,7 +180,7 @@ class DetailViewModel(
             favoriteMutex.withLock {
                 _isFavorite.value = repository.isFavorite(photoId)
             }
-            _defaultStripMode = if (repository.getDefaultStripMode() == EncryptedPreferenceStorage.STRIP_GPS) {
+            _defaultStripMode.value = if (repository.getDefaultStripMode() == EncryptedPreferenceStorage.STRIP_GPS) {
                 StripMode.GPS_ONLY
             } else {
                 StripMode.ALL
@@ -191,9 +197,26 @@ class DetailViewModel(
      */
     private fun load() {
         viewModelScope.launch {
-            val p = withContext(Dispatchers.IO) { repository.getPhoto(photoId) }
+            val p = try {
+                repository.getPhoto(photoId)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Log.w(TAG, "Failed to load photo: ${e.javaClass.simpleName}")
+                null
+            }
+            if (p == null) {
+                _notFound.value = true
+                return@launch
+            }
             _photo.value = p
-            p?.let { _exif.value = withContext(Dispatchers.IO) { repository.getExif(it) } }
+            // The file can disappear or be unreadable between query and read.
+            _exif.value = try {
+                repository.getExif(p)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Log.w(TAG, "Failed to read EXIF: ${e.javaClass.simpleName}")
+                null
+            }
         }
     }
 
@@ -331,7 +354,11 @@ fun DetailScreen(
         if (granted) viewModel.reloadExif()
     }
 
-    var selectedStripMode by rememberSaveable { mutableStateOf(viewModel.defaultStripMode) }
+    val defaultStripMode by viewModel.defaultStripMode.collectAsStateWithLifecycle()
+    val notFound by viewModel.notFound.collectAsStateWithLifecycle()
+    // The user's explicit choice on this screen wins; until then, follow the saved default.
+    var chosenStripMode by rememberSaveable { mutableStateOf<StripMode?>(null) }
+    val selectedStripMode = chosenStripMode ?: defaultStripMode ?: StripMode.ALL
     val snackbarHostState = remember { SnackbarHostState() }
     val scrollState = rememberScrollState()
 
@@ -429,7 +456,15 @@ fun DetailScreen(
                     .padding(padding),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator()
+                if (notFound) {
+                    Text(
+                        "This photo is no longer available",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    CircularProgressIndicator()
+                }
             }
         } else {
             Column(
@@ -473,7 +508,9 @@ fun DetailScreen(
                 ExifCard(
                     exif = exif,
                     onAllowLocation = {
-                        mediaLocationLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            mediaLocationLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
+                        }
                     }
                 )
 
@@ -482,7 +519,7 @@ fun DetailScreen(
                 // Strip mode selection
                 StripModeCard(
                     selected = selectedStripMode,
-                    onSelect = { selectedStripMode = it }
+                    onSelect = { chosenStripMode = it }
                 )
 
                 Spacer(modifier = Modifier.height(16.dp))

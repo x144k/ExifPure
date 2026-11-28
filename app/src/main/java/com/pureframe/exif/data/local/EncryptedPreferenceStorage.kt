@@ -1,24 +1,46 @@
 package com.pureframe.exif.data.local
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import java.security.KeyStore
 
 class EncryptedPreferenceStorage(context: Context) : PreferenceStorage {
     // MasterKey creation hits the Android Keystore and can take 100-300 ms on
     // cold start. Keep it lazy so the EncryptedPreferenceStorage constructor
     // itself is fast and safe to call on the main thread.
-    private val masterKey by lazy {
-        MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
+    private val prefs by lazy { openOrReset(context.applicationContext) }
+
+    /**
+     * Opens the encrypted preferences. If they cannot be decrypted (for example
+     * after a restore without the original Keystore key, or Keystore damage),
+     * the store is reset to defaults instead of crashing the app on every start.
+     */
+    @SuppressLint("ApplySharedPref") // The clear must finish before the store is reopened.
+    private fun openOrReset(context: Context): SharedPreferences = try {
+        open(context)
+    } catch (e: Exception) {
+        Log.w(TAG, "Encrypted preferences unreadable (${e.javaClass.simpleName}); resetting to defaults")
+        context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+        try {
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
+        } catch (_: Exception) {
+            // A missing or undeletable key is fine; open() creates a new one.
+        }
+        open(context)
     }
 
-    private val prefs by lazy {
-        EncryptedSharedPreferences.create(
+    private fun open(context: Context): SharedPreferences {
+        val masterKey = MasterKey.Builder(context)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        return EncryptedSharedPreferences.create(
             context,
-            "exifpure_prefs",
+            FILE_NAME,
             masterKey,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
@@ -144,6 +166,9 @@ class EncryptedPreferenceStorage(context: Context) : PreferenceStorage {
         set(v) = prefs.edit().putBoolean(KEY_USE_BIOMETRIC, v).apply()
 
     companion object {
+        private const val TAG = "PreferenceStorage"
+        private const val FILE_NAME = "exifpure_prefs"
+
         const val KEY_THEME = "theme"
         const val KEY_OUTPUT_DIR = "output_dir"
         const val KEY_DEFAULT_STRIP = "default_strip"

@@ -1,7 +1,9 @@
 package com.pureframe.exif
 
 import android.app.Application
+import com.pureframe.exif.data.local.MetadataStripperImpl
 import com.pureframe.exif.di.AppContainer
+import java.io.File
 
 class ExifPureApplication : Application() {
     lateinit var container: AppContainer
@@ -10,5 +12,35 @@ class ExifPureApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        deleteStaleExportTempFiles()
+    }
+
+    /**
+     * Export temp files can outlive a killed process, and the fallback temp
+     * file holds a copy of the original image with its metadata. Remove any
+     * that are older than a few minutes, so a running export is never touched.
+     */
+    private fun deleteStaleExportTempFiles() {
+        Thread {
+            val cutoff = System.currentTimeMillis() - STALE_TEMP_AGE_MS
+            val prefixes = listOf(MetadataStripperImpl.TEMP_PREFIX, FALLBACK_TEMP_PREFIX)
+            cacheDir.listFiles()?.forEach { file: File ->
+                if (file.isFile && file.name.endsWith(".tmp") &&
+                    prefixes.any { file.name.startsWith(it) } &&
+                    file.lastModified() < cutoff
+                ) {
+                    file.delete()
+                }
+            }
+        }.apply {
+            name = "ExifPure-TempCleanup"
+            isDaemon = true
+            start()
+        }
+    }
+
+    private companion object {
+        const val STALE_TEMP_AGE_MS = 10 * 60 * 1000L
+        const val FALLBACK_TEMP_PREFIX = "fallback"
     }
 }

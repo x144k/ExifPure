@@ -26,25 +26,26 @@ class ExifDataSourceImpl(private val context: Context) : ExifDataSource {
     private val resolver = context.contentResolver
 
     override suspend fun getMetadata(uri: Uri): ExifMetadata = withContext(Dispatchers.IO) {
-        val (stream, locationHidden) = openForInspection(uri)
-        stream?.use { read(it, locationHidden) } ?: ExifMetadata.EMPTY.copy(locationHidden = locationHidden)
+        val original = openOriginalOrNull(uri)
+        if (original != null) return@withContext original.use { read(it, locationHidden = false) }
+
+        // MediaStore redacts location in this stream on Android 10+.
+        val hidden = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri.authority == MediaStore.AUTHORITY
+        resolver.openInputStream(uri)?.use { read(it, hidden) }
+            ?: ExifMetadata.EMPTY.copy(locationHidden = hidden)
     }
 
-    /** @return The stream to read, and whether Android may have redacted its location. */
-    private fun openForInspection(uri: Uri): Pair<InputStream?, Boolean> {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || uri.authority != MediaStore.AUTHORITY) {
-            return resolver.openInputStream(uri) to false
+    /** Opens the unredacted original, or returns null when that is not possible or not permitted. */
+    private fun openOriginalOrNull(uri: Uri): InputStream? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || uri.authority != MediaStore.AUTHORITY) return null
+        if (!hasMediaLocationPermission(context)) return null
+        return try {
+            resolver.openInputStream(MediaStore.setRequireOriginal(uri))
+        } catch (_: SecurityException) {
+            null
+        } catch (_: UnsupportedOperationException) {
+            null // Some providers do not support original access.
         }
-        if (hasMediaLocationPermission(context)) {
-            try {
-                return resolver.openInputStream(MediaStore.setRequireOriginal(uri)) to false
-            } catch (_: SecurityException) {
-                // Fall back to the redacted stream below.
-            } catch (_: UnsupportedOperationException) {
-                // Some providers do not support original access; fall back.
-            }
-        }
-        return resolver.openInputStream(uri) to true
     }
 
     private fun read(stream: InputStream, locationHidden: Boolean): ExifMetadata {
