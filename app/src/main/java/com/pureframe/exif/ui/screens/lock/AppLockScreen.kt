@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -56,6 +57,7 @@ fun AppLockScreen(
     onUnlock: () -> Unit
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val prefs = remember { (context.applicationContext as ExifPureApplication).container.prefs }
 
     var status by remember { mutableStateOf<LockStatus>(LockStatus.Checking) }
@@ -124,14 +126,14 @@ fun AppLockScreen(
                 return
             }
             BiometricAvailability.Unavailable -> {
-                status = LockStatus.Error(context.getString(R.string.lock_unavailable))
+                status = LockStatus.Error(resources.getString(R.string.lock_unavailable))
                 return
             }
         }
 
         val activity = context as? FragmentActivity
         if (activity == null) {
-            status = LockStatus.Error(context.getString(R.string.lock_activity_required))
+            status = LockStatus.Error(resources.getString(R.string.lock_activity_required))
             return
         }
         // Avoid IllegalStateException when the activity is already dying or
@@ -140,7 +142,7 @@ fun AppLockScreen(
             return
         }
         if (activity.supportFragmentManager.isStateSaved) {
-            status = LockStatus.Error(context.getString(R.string.lock_unavailable))
+            status = LockStatus.Error(resources.getString(R.string.lock_unavailable))
             return
         }
 
@@ -182,14 +184,14 @@ fun AppLockScreen(
         try {
             prompt.authenticate(
                 BiometricPrompt.PromptInfo.Builder()
-                    .setTitle(context.getString(R.string.lock_title))
-                    .setSubtitle(context.getString(R.string.lock_subtitle))
-                    .setNegativeButtonText(context.getString(R.string.lock_cancel))
+                    .setTitle(resources.getString(R.string.lock_title))
+                    .setSubtitle(resources.getString(R.string.lock_subtitle))
+                    .setNegativeButtonText(resources.getString(R.string.lock_cancel))
                     .build()
             )
         } catch (_: RuntimeException) {
             promptHolder.value = null
-            status = LockStatus.Error(context.getString(R.string.lock_unavailable))
+            status = LockStatus.Error(resources.getString(R.string.lock_unavailable))
         }
     }
 
@@ -241,7 +243,7 @@ fun AppLockScreen(
                         modifier = Modifier
                             .size(24.dp)
                             .semantics {
-                                contentDescription = context.getString(R.string.lock_authenticating)
+                                contentDescription = resources.getString(R.string.lock_authenticating)
                             }
                     )
                 }

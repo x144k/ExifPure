@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -54,6 +55,7 @@ fun SettingsScreen(
     onHistoryClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val container = remember { (context.applicationContext as ExifPureApplication).container }
     val prefs = container.prefs
 
@@ -193,7 +195,7 @@ fun SettingsScreen(
                             prefs.outputDirName = outputDir
                             Toast.makeText(
                                 context,
-                                context.getString(R.string.settings_save_location_confirmed),
+                                resources.getString(R.string.settings_save_location_confirmed),
                                 Toast.LENGTH_SHORT
                             ).show()
                         },
@@ -276,6 +278,7 @@ fun SettingsScreen(
 @Composable
 private fun LockSettings() {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val prefs = remember { (context.applicationContext as ExifPureApplication).container.prefs }
 
     var lockEnabled by remember { mutableStateOf(prefs.appLockEnabled) }
@@ -312,9 +315,9 @@ private fun LockSettings() {
         )
         prompt.authenticate(
             BiometricPrompt.PromptInfo.Builder()
-                .setTitle(context.getString(R.string.lock_title))
-                .setSubtitle(context.getString(R.string.lock_verify_to_change))
-                .setNegativeButtonText(context.getString(R.string.lock_cancel))
+                .setTitle(resources.getString(R.string.lock_title))
+                .setSubtitle(resources.getString(R.string.lock_verify_to_change))
+                .setNegativeButtonText(resources.getString(R.string.lock_cancel))
                 .build()
         )
     }
@@ -345,7 +348,7 @@ private fun LockSettings() {
                                 lockEnabled = checked
                                 showAuthError = null
                             } else {
-                                showAuthError = context.getString(R.string.lock_auth_failed)
+                                showAuthError = resources.getString(R.string.lock_auth_failed)
                             }
                         }
                     }
