@@ -54,6 +54,9 @@ android {
         }
         debug {
             isMinifyEnabled = false
+            // Installs next to the release app instead of conflicting with its signature.
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
         }
     }
     compileOptions {
