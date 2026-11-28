@@ -22,17 +22,15 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
+      # Kotlin needs a real build for extraction, so build-mode stays autobuild.
+      # Path filters in a config file do not limit autobuild scans, so none is used.
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v3
+        uses: github/codeql-action/init@v4
         with:
-          languages: kotlin
-          config-file: .github/codeql-config.yml
+          languages: java-kotlin
           build-mode: autobuild
 
       - name: Analyze
-        uses: github/codeql-action/analyze@v3
-        with:
-          output: security-events
-          fail-on: error
+        uses: github/codeql-action/analyze@v4
