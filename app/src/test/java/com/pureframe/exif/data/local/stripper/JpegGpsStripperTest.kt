@@ -1,5 +1,7 @@
 package com.pureframe.exif.data.local.stripper
 
+import com.pureframe.exif.data.local.GpsStripUnsafeException
+import com.pureframe.exif.data.model.StripMode
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -23,7 +25,7 @@ class JpegGpsStripperTest {
 
     private fun strip(input: ByteArray): ByteArray {
         val out = ByteArrayOutputStream()
-        JpegGpsStripper.strip(ByteArrayInputStream(input), out)
+        JpegStripper.strip(ByteArrayInputStream(input), out, StripMode.GPS_ONLY)
         return out.toByteArray()
     }
 
@@ -139,27 +141,26 @@ class JpegGpsStripperTest {
     }
 
     @Test
-    fun strip_app1NotExif_unchanged() {
+    fun strip_app1NotExif_dropped() {
+        // Non-EXIF APP1 (XMP and similar) can carry location, so GPS-only mode drops it.
         val app1 = segment(0xE1, "XMP\u0000".toByteArray(Charsets.US_ASCII))
         val original = buildMinimalJpeg(insertAfterSoi = app1)
         val cleaned = strip(original)
         assertJpegStructureValid(cleaned)
-        assertArrayEquals("APP1 that is not EXIF should be unchanged", original, cleaned)
+        assertArrayEquals("APP1 that is not EXIF should be dropped", buildMinimalJpeg(), cleaned)
     }
 
-    @Test
-    fun strip_corruptedTiffEndian_unchanged() {
+    @Test(expected = GpsStripUnsafeException::class)
+    fun strip_corruptedTiffEndian_failsClosed() {
         val exifHeader = "Exif\u0000\u0000".toByteArray(Charsets.US_ASCII)
         val badTiff = "XX".toByteArray(Charsets.US_ASCII) + int16LE(0x002A) + int32LE(8)
         val app1 = segment(0xE1, exifHeader + badTiff)
         val original = buildMinimalJpeg(insertAfterSoi = app1)
-        val cleaned = strip(original)
-        assertJpegStructureValid(cleaned)
-        assertArrayEquals("Corrupted TIFF endian should leave APP1 unchanged", original, cleaned)
+        strip(original)
     }
 
-    @Test
-    fun strip_gpsPointerOverlapsIfd0_unchanged() {
+    @Test(expected = GpsStripUnsafeException::class)
+    fun strip_gpsPointerOverlapsIfd0_failsClosed() {
         val exifHeader = "Exif\u0000\u0000".toByteArray(Charsets.US_ASCII)
         val tiffHeader = "II".toByteArray(Charsets.US_ASCII) + int16LE(0x002A) + int32LE(8)
         // GPS pointer (8) overlaps IFD0 start (8), triggering the overlap guard
@@ -168,13 +169,11 @@ class JpegGpsStripperTest {
                 int32LE(0)
         val app1 = segment(0xE1, exifHeader + tiffHeader + ifd0)
         val original = buildMinimalJpeg(insertAfterSoi = app1)
-        val cleaned = strip(original)
-        assertJpegStructureValid(cleaned)
-        assertArrayEquals("Overlapping GPS pointer should leave APP1 unchanged", original, cleaned)
+        strip(original)
     }
 
-    @Test
-    fun strip_gpsWrongType_unchanged() {
+    @Test(expected = GpsStripUnsafeException::class)
+    fun strip_gpsWrongType_failsClosed() {
         val exifHeader = "Exif\u0000\u0000".toByteArray(Charsets.US_ASCII)
         val tiffHeader = "II".toByteArray(Charsets.US_ASCII) + int16LE(0x002A) + int32LE(8)
         // GPS pointer with type = 1 (should be 4) and count = 1
@@ -183,13 +182,11 @@ class JpegGpsStripperTest {
                 int32LE(0)
         val app1 = segment(0xE1, exifHeader + tiffHeader + ifd0)
         val original = buildMinimalJpeg(insertAfterSoi = app1)
-        val cleaned = strip(original)
-        assertJpegStructureValid(cleaned)
-        assertArrayEquals("GPS pointer with wrong type should leave APP1 unchanged", original, cleaned)
+        strip(original)
     }
 
-    @Test
-    fun strip_gpsPointerOutOfBounds_unchanged() {
+    @Test(expected = GpsStripUnsafeException::class)
+    fun strip_gpsPointerOutOfBounds_failsClosed() {
         val exifHeader = "Exif\u0000\u0000".toByteArray(Charsets.US_ASCII)
         val tiffHeader = "II".toByteArray(Charsets.US_ASCII) + int16LE(0x002A) + int32LE(8)
         // GPS pointer points well past the end of the EXIF data
@@ -198,9 +195,7 @@ class JpegGpsStripperTest {
                 int32LE(0)
         val app1 = segment(0xE1, exifHeader + tiffHeader + ifd0)
         val original = buildMinimalJpeg(insertAfterSoi = app1)
-        val cleaned = strip(original)
-        assertJpegStructureValid(cleaned)
-        assertArrayEquals("Out-of-bounds GPS pointer should leave APP1 unchanged", original, cleaned)
+        strip(original)
     }
 
     private fun assertJpegStructureValid(data: ByteArray) {

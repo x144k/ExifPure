@@ -1,97 +1,122 @@
 package com.pureframe.exif.data.local.stripper
 
+import com.pureframe.exif.data.model.StripMode
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.EOFException
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.zip.CRC32
 
 /**
- * Strips ancillary metadata chunks from PNG without re-compression.
+ * Removes metadata from a PNG without re-compression.
  *
- * Removes `eXIf`, `tEXt`, `zTXt`, `iTXt`, and `tIME` chunks while preserving
- * critical chunks (`IHDR`, `PLTE`, `IDAT`, `IEND`) and color management data.
+ * Critical chunks (upper-case first letter, such as `IHDR`, `PLTE`, `IDAT`,
+ * `IEND`) are always kept, because a decoder needs them. Ancillary chunks must
+ * be on [ANCILLARY_ALLOWLIST], which holds only rendering information
+ * (transparency, colour, gamma, physical size, animation). All other ancillary
+ * chunks are dropped, including `eXIf`, text chunks (`tEXt`, `zTXt`, `iTXt`,
+ * which carry XMP and raw EXIF profiles), `tIME`, and `caBX` (C2PA).
+ *
+ * [StripMode.GPS_ONLY] also keeps `eXIf` after [TiffGpsScrubber] wipes its GPS
+ * IFD, and recomputes the chunk CRC.
+ *
+ * Chunk data is streamed, so memory use stays small. Only `eXIf` is buffered.
  */
 object PngStripper {
 
     private const val MAX_CHUNK_LENGTH = StripperConstants.MAX_CHUNK_LENGTH
+    private const val MAX_EXIF_CHUNK_LENGTH = 4 * 1024 * 1024
 
+    private val SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+    private val CHUNK_IEND = chunkType("IEND")
     private val CHUNK_EXIF = chunkType("eXIf")
-    private val CHUNK_TEXT = chunkType("tEXt")
-    private val CHUNK_ZTXT = chunkType("zTXt")
-    private val CHUNK_ITXT = chunkType("iTXt")
-    private val CHUNK_TIME = chunkType("tIME")
-    private val DROP_CHUNKS = setOf(CHUNK_EXIF, CHUNK_TEXT, CHUNK_ZTXT, CHUNK_ITXT, CHUNK_TIME)
+
+    private val ANCILLARY_ALLOWLIST = setOf(
+        "tRNS", "gAMA", "cHRM", "sRGB", "iCCP", "sBIT", "bKGD", "pHYs",
+        "hIST", "sPLT", "cICP", "mDCV", "cLLI", "acTL", "fcTL", "fdAT"
+    ).map(::chunkType).toSet()
 
     private fun chunkType(name: String): Int =
         (name[0].code shl 24) or (name[1].code shl 16) or (name[2].code shl 8) or name[3].code
 
+    /** Bit 5 of the first type byte is clear for critical chunks. */
+    private fun isCritical(type: Int) = (type ushr 24) and 0x20 == 0
+
     /**
      * @param input Raw PNG bytes. Must begin with the 8-byte PNG signature.
      * @param output Stream to write the cleaned PNG.
-     * @throws IllegalArgumentException if the input does not start with a valid PNG signature or a chunk exceeds the size limit.
-     * @throws IllegalStateException if an unexpected EOF occurs while reading chunk data.
+     * @param mode Which metadata to remove.
+     * @throws IllegalArgumentException if the signature is wrong or a chunk exceeds the size limit.
+     * @throws IllegalStateException if the data ends early.
+     * @throws com.pureframe.exif.data.local.GpsStripUnsafeException in GPS-only mode,
+     *         if the `eXIf` chunk cannot be scrubbed safely.
      */
-    fun strip(input: InputStream, output: OutputStream) {
+    fun strip(input: InputStream, output: OutputStream, mode: StripMode = StripMode.ALL) {
         val reader = DataInputStream(input.buffered())
         val writer = DataOutputStream(output.buffered())
 
         val sig = ByteArray(8)
-        try {
-            reader.readFully(sig)
-        } catch (e: java.io.EOFException) {
-            throw IllegalStateException("Unexpected EOF reading PNG signature")
-        }
-        require(
-            sig.contentEquals(
-                byteArrayOf(
-                    0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A
-                )
-            )
-        ) { "Not a valid PNG file: signature mismatch" }
+        eof("PNG signature") { reader.readFully(sig) }
+        require(sig.contentEquals(SIGNATURE)) { "Not a valid PNG file: signature mismatch" }
         writer.write(sig)
 
+        val buffer = ByteArray(8192)
         while (true) {
-            val length = try {
-                reader.readInt().toLong() and 0xFFFFFFFFL
-            } catch (e: java.io.EOFException) {
-                throw IllegalStateException("Unexpected EOF reading PNG chunk length")
-            }
+            val length = eof("PNG chunk length") { reader.readInt().toLong() and 0xFFFFFFFFL }
             if (length > MAX_CHUNK_LENGTH) {
                 throw IllegalArgumentException("PNG chunk exceeds maximum allowed size")
             }
-            val type = try {
-                reader.readInt()
-            } catch (e: java.io.EOFException) {
-                throw IllegalStateException("Unexpected EOF reading PNG chunk type")
-            }
-            val data = ByteArray(length.toInt())
-            try {
-                reader.readFully(data)
-            } catch (e: java.io.EOFException) {
-                throw IllegalStateException("Unexpected EOF reading PNG chunk data")
-            }
-            val crc = try {
-                reader.readInt()
-            } catch (e: java.io.EOFException) {
-                throw IllegalStateException("Unexpected EOF reading PNG chunk CRC")
-            }
+            val type = eof("PNG chunk type") { reader.readInt() }
 
-            if (type == chunkType("IEND")) {
-                writeChunk(writer, type, data, crc)
-                writer.flush()
-                return
-            }
-
-            if (type !in DROP_CHUNKS) {
-                writeChunk(writer, type, data, crc)
+            when {
+                type == CHUNK_EXIF && mode == StripMode.GPS_ONLY -> {
+                    if (length > MAX_EXIF_CHUNK_LENGTH) {
+                        throw IllegalArgumentException("PNG eXIf chunk exceeds maximum allowed size")
+                    }
+                    val data = ByteArray(length.toInt())
+                    eof("PNG chunk data") { reader.readFully(data) }
+                    eof("PNG chunk CRC") { reader.readInt() }
+                    TiffGpsScrubber.scrub(data, 0)
+                    val crc = CRC32().apply {
+                        update(intToBytes(type))
+                        update(data)
+                    }.value.toInt()
+                    writer.writeInt(data.size)
+                    writer.writeInt(type)
+                    writer.write(data)
+                    writer.writeInt(crc)
+                }
+                type == CHUNK_IEND || isCritical(type) || type in ANCILLARY_ALLOWLIST -> {
+                    writer.writeInt(length.toInt())
+                    writer.writeInt(type)
+                    transfer(reader, writer, length + 4, buffer) // data + CRC
+                    if (type == CHUNK_IEND) {
+                        writer.flush()
+                        return
+                    }
+                }
+                else -> transfer(reader, null, length + 4, buffer)
             }
         }
     }
 
-    private fun writeChunk(writer: DataOutputStream, type: Int, data: ByteArray, crc: Int) {
-        writer.writeInt(data.size)
-        writer.writeInt(type)
-        writer.write(data)
-        writer.writeInt(crc)
+    /** Copies (or, with a null [writer], skips) exactly [count] bytes. */
+    private fun transfer(reader: InputStream, writer: OutputStream?, count: Long, buffer: ByteArray) {
+        var remaining = count
+        while (remaining > 0) {
+            val r = reader.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+            if (r <= 0) throw IllegalStateException("Unexpected EOF reading PNG chunk data")
+            writer?.write(buffer, 0, r)
+            remaining -= r
+        }
+    }
+
+    private fun intToBytes(v: Int) = byteArrayOf((v ushr 24).toByte(), (v ushr 16).toByte(), (v ushr 8).toByte(), v.toByte())
+
+    private inline fun <T> eof(what: String, block: () -> T): T = try {
+        block()
+    } catch (_: EOFException) {
+        throw IllegalStateException("Unexpected EOF reading $what")
     }
 }

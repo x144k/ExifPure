@@ -132,16 +132,18 @@ class JpegStripperTest {
         val app1 = segment(0xE1, ByteArray(10) { 0x11.toByte() })
         val app13 = segment(0xED, ByteArray(10) { 0x22.toByte() })
         val com = segment(0xFE, ByteArray(10) { 0x33.toByte() })
-        val app0 = segment(0xE0, ByteArray(10) { 0x44.toByte() })
+        val app0 = segment(0xE0, "JFIF\u0000".toByteArray(Charsets.US_ASCII) + ByteArray(9) { 0x44.toByte() })
+        // A non-JFIF APP0 (for example a JFXX thumbnail) is not on the allowlist.
+        val jfxx = segment(0xE0, "JFXX\u0000".toByteArray(Charsets.US_ASCII) + ByteArray(9) { 0x55.toByte() })
 
-        val original = buildMinimalJpeg(insertAfterSoi = app1 + app0 + app13 + com)
+        val original = buildMinimalJpeg(insertAfterSoi = app1 + app0 + jfxx + app13 + com)
         val cleaned = strip(original)
 
         assertJpegStructureValid(cleaned)
         assertFalse("APP1 removed", containsMarker(cleaned, 0xE1))
         assertFalse("APP13 removed", containsMarker(cleaned, 0xED))
         assertFalse("COM removed", containsMarker(cleaned, 0xFE))
-        assertEquals("APP0 preserved", true, containsMarker(cleaned, 0xE0))
+        assertArrayEquals("Only the JFIF APP0 is preserved", buildMinimalJpeg(insertAfterSoi = app0), cleaned)
     }
 
     @Test(expected = IllegalStateException::class)

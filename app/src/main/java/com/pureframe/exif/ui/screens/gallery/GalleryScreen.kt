@@ -107,7 +107,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import android.util.Log
 import coil.compose.AsyncImage
 import com.pureframe.exif.ExifPureApplication
-import com.pureframe.exif.data.local.ImageTooLargeException
+import com.pureframe.exif.data.local.ExportErrors
 import com.pureframe.exif.data.model.Album
 import com.pureframe.exif.data.model.ExifSummary
 import com.pureframe.exif.data.model.Photo
@@ -754,20 +754,16 @@ class GalleryViewModel(
                 val failed = results.size - success
                 val uris = results.mapNotNull { it.getOrNull() }
                 val firstException = results.firstOrNull { it.isFailure }?.exceptionOrNull()
-                val reason = when {
-                    firstException is ImageTooLargeException -> "Image exceeds 200 MB size limit"
-                    firstException == null -> "File may be corrupted or unsupported"
-                    firstException.message?.contains("EOF", ignoreCase = true) == true -> "File appears corrupted or incomplete"
-                    firstException.message?.contains("Invalid JPEG", ignoreCase = true) == true -> "Unsupported or damaged image format"
-                    firstException.message?.contains("MediaStore", ignoreCase = true) == true -> "Unable to save to device storage"
-                    else -> "File may be corrupted or unsupported"
-                }
+                val reason = ExportErrors.userMessage(firstException)
                 _batchResult.value = when {
                     success == 0 && failed > 0 -> "Export failed: $reason"
                     success > 0 && failed > 0 -> "Exported $success, $failed failed: $reason"
                     else -> "Exported $success clean copies"
                 }
                 _shareUris.value = uris
+                // Keep the selection when nothing was exported, so the user can retry
+                // (for example with a different strip mode).
+                if (success > 0) clearSelection()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -775,7 +771,6 @@ class GalleryViewModel(
                 Log.e(TAG, "Batch export failed", e)
             } finally {
                 _batchProgress.value = false
-                clearSelection()
             }
         }
     }

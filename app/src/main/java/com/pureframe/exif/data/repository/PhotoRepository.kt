@@ -38,11 +38,13 @@ class PhotoRepository(
         mediaStore.getPhotoById(id)
     }
 
-    suspend fun getExif(photo: Photo): ExifMetadata = withContext(Dispatchers.IO) {
-        exif.getMetadata(photo.uri)
+    suspend fun getExif(photo: Photo): ExifMetadata = getExif(photo.uri)
+
+    suspend fun getExif(uri: Uri): ExifMetadata = withContext(Dispatchers.IO) {
+        exif.getMetadata(uri)
     }
 
-    suspend fun exportClean(photo: Photo, mode: StripMode = StripMode.ALL): Result<Uri> {
+    suspend fun exportClean(photo: Photo, mode: StripMode = StripMode.ALL): Result<ExportResult> {
         return withContext(exportDispatcher) {
             val result = stripper.createCleanCopy(photo, mode, outputDir = prefs.outputDirName)
             val exportResult = result.getOrNull()
@@ -56,7 +58,7 @@ class PhotoRepository(
                     Log.w(TAG, "Export logging failed", e)
                 }
             }
-            result.map { it.uri }
+            result
         }
     }
 

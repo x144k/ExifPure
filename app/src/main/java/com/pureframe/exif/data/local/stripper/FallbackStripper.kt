@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
+import android.os.Build
 import androidx.exifinterface.media.ExifInterface
 import com.pureframe.exif.data.local.ImageTooLargeException
 import com.pureframe.exif.data.local.MetadataStripper
@@ -15,17 +16,30 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
 
+/**
+ * Re-encodes formats that cannot be stripped losslessly (HEIF, AVIF, WebP,
+ * GIF, BMP and others). A decoded bitmap carries no metadata, so the encoder
+ * writes none. The source orientation is applied to the pixels.
+ *
+ * Limits: images larger than [MAX_BITMAP_DIMENSION] on either side are
+ * downsampled to bound memory use, animations keep only their first frame,
+ * and HDR gain maps are dropped.
+ */
 object FallbackStripper {
 
-    private const val MAX_BITMAP_DIMENSION = 4096
+    const val MAX_BITMAP_DIMENSION = 4096
+
+    /** What the re-encode did, so the UI can tell the user. */
+    data class Result(val downscaled: Boolean)
 
     fun strip(
         contentResolver: ContentResolver,
         uri: Uri,
         output: OutputStream,
         quality: Int = 95,
-        mimeType: String? = null
-    ) {
+        format: OutputFormat = OutputFormat.JPEG
+    ): Result {
+        var downscaled = false
         val temp = File.createTempFile("fallback", ".tmp")
         try {
             contentResolver.openInputStream(uri)?.use { input ->
@@ -65,6 +79,7 @@ object FallbackStripper {
 
                 stream.reset()
 
+                downscaled = sampleSize > 1
                 val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
                 BitmapFactory.decodeStream(stream, null, decodeOptions)
             } ?: throw IllegalArgumentException("Could not decode image")
@@ -111,25 +126,20 @@ object FallbackStripper {
                     .also { bitmap.recycle() }
             }
 
-            val format = when {
-                mimeType?.equals("image/png", ignoreCase = true) == true -> Bitmap.CompressFormat.PNG
-                mimeType?.equals("image/webp", ignoreCase = true) == true -> {
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                        Bitmap.CompressFormat.WEBP_LOSSY
-                    } else {
-                        @Suppress("DEPRECATION")
-                        Bitmap.CompressFormat.WEBP
-                    }
-                }
-                else -> Bitmap.CompressFormat.JPEG
+            // An HDR gain map would make the encoder write Ultra HDR XMP and a
+            // second image. The lossless JPEG path drops gain maps too.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && rotatedBitmap.hasGainmap()) {
+                rotatedBitmap.gainmap = null
             }
+
+            val (compressFormat, effectiveQuality) = compressSettings(format, quality)
 
             // compress() returns false when the output stream fails mid-write
             // (e.g. disk full). Treat this as a fatal error rather than silently
             // producing a truncated file. Recycle in finally so the bitmap is
             // always freed even if the OutputStream throws during compression.
             try {
-                if (!rotatedBitmap.compress(format, quality, output)) {
+                if (!rotatedBitmap.compress(compressFormat, effectiveQuality, output)) {
                     throw IOException("Bitmap compression failed")
                 }
             } finally {
@@ -142,7 +152,23 @@ object FallbackStripper {
                 temp.deleteOnExit()
             }
         }
+        return Result(downscaled)
     }
+
+    @Suppress("DEPRECATION")
+    private fun compressSettings(format: OutputFormat, quality: Int): Pair<Bitmap.CompressFormat, Int> =
+        when (format) {
+            OutputFormat.JPEG -> Bitmap.CompressFormat.JPEG to quality
+            OutputFormat.PNG -> Bitmap.CompressFormat.PNG to 100
+            OutputFormat.WEBP_LOSSY ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Bitmap.CompressFormat.WEBP_LOSSY to quality
+                else Bitmap.CompressFormat.WEBP to minOf(quality, 99)
+            OutputFormat.WEBP_LOSSLESS ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Bitmap.CompressFormat.WEBP_LOSSLESS to 100
+                // On API 29 the legacy WEBP format is lossless at quality 100; older
+                // versions only offer lossy WebP.
+                else Bitmap.CompressFormat.WEBP to 100
+        }
 
     private fun calculateInSampleSize(
         srcWidth: Int, srcHeight: Int,

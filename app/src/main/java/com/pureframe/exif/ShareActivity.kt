@@ -103,16 +103,17 @@ class ShareActivity : androidx.fragment.app.FragmentActivity() {
                                 return@collect
                             }
                             silentResultHandled = true
-                            val cleanUris = state.results.mapNotNull { it.cleanUri }
-                            if (cleanUris.isNotEmpty()) {
+                            val cleanResult = state.results.firstOrNull { it.cleanUri != null }
+                            val cleanUri = cleanResult?.cleanUri
+                            if (cleanUri != null) {
                                 Toast.makeText(
                                     this@ShareActivity,
                                     getString(R.string.share_metadata_stripped),
                                     Toast.LENGTH_SHORT
                                 ).show()
                                 val intent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "image/*"
-                                    putExtra(Intent.EXTRA_STREAM, cleanUris.first())
+                                    type = cleanResult.mimeType ?: "image/*"
+                                    putExtra(Intent.EXTRA_STREAM, cleanUri)
                                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 }
                                 val chooser = Intent.createChooser(
@@ -167,16 +168,9 @@ class ShareActivity : androidx.fragment.app.FragmentActivity() {
         }
     }
 
-    private fun resolveErrorMessage(error: String?): String {
-        return when {
-            error.isNullOrEmpty() -> getString(R.string.share_error_generic)
-            error.contains("corrupted", ignoreCase = true) ->
-                getString(R.string.share_error_corrupted)
-            error.contains("storage", ignoreCase = true) ->
-                getString(R.string.share_error_storage)
-            else -> getString(R.string.share_error_generic)
-        }
-    }
+    /** [error] is already a user-facing message from [com.pureframe.exif.data.local.ExportErrors]. */
+    private fun resolveErrorMessage(error: String?): String =
+        if (error.isNullOrEmpty()) getString(R.string.share_error_generic) else error
 
     private fun showShareUi(viewModel: ShareViewModel, container: AppContainer) {
         setContent {
