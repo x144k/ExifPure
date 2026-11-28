@@ -10,6 +10,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.pureframe.exif.data.local.EncryptedPreferenceStorage
+import com.pureframe.exif.data.local.ExportErrors
 import com.pureframe.exif.data.local.ImageTooLargeException
 import com.pureframe.exif.data.local.MetadataStripper
 import com.pureframe.exif.data.model.Photo
@@ -38,6 +39,7 @@ data class ShareResult(
     val originalName: String,
     val success: Boolean,
     val cleanUri: Uri? = null,
+    val mimeType: String? = null,
     val error: String? = null
 )
 
@@ -123,20 +125,13 @@ class ShareViewModel(
                         if (exception != null) {
                             Log.w(TAG, "Export failed for image #${index + 1}: ${exception.javaClass.simpleName}")
                         }
+                        val exported = exportResult.getOrNull()
                         ShareResult(
                             originalName = photo.displayName,
-                            success = exportResult.isSuccess,
-                            cleanUri = exportResult.getOrNull(),
-                            error = when {
-                                exception == null -> null
-                                exception is ImageTooLargeException -> "Image exceeds 200 MB size limit"
-                                exception is IllegalArgumentException -> "Unsupported or corrupted image"
-                                exception is IllegalStateException -> "Unsupported or corrupted image"
-                                exception is java.io.EOFException -> "Unsupported or corrupted image"
-                                exception.message?.contains("MediaStore", ignoreCase = true) == true ->
-                                    "Unable to save to device storage"
-                                else -> "Export failed"
-                            }
+                            success = exported != null,
+                            cleanUri = exported?.uri,
+                            mimeType = exported?.mimeType,
+                            error = exception?.let { ExportErrors.userMessage(it) }
                         )
                     }
                     results.add(result)

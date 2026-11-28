@@ -1,5 +1,7 @@
 package com.pureframe.exif.data.local.stripper
 
+import com.pureframe.exif.data.local.GpsStripUnsafeException
+import com.pureframe.exif.data.model.StripMode
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -67,7 +69,7 @@ class PngGpsStripperTest {
 
     private fun strip(input: ByteArray): ByteArray {
         val out = ByteArrayOutputStream()
-        PngGpsStripper.strip(ByteArrayInputStream(input), out)
+        PngStripper.strip(ByteArrayInputStream(input), out, StripMode.GPS_ONLY)
         return out.toByteArray()
     }
 
@@ -217,18 +219,16 @@ class PngGpsStripperTest {
         strip(out.toByteArray())
     }
 
-    @Test
-    fun strip_corruptedTiffEndian_unchanged() {
+    @Test(expected = GpsStripUnsafeException::class)
+    fun strip_corruptedTiffEndian_failsClosed() {
         val badTiff = "XX".toByteArray(Charsets.US_ASCII) + int16LE(0x002A) + int32LE(8)
         val exifChunk = writeChunk("eXIf", badTiff)
         val original = buildMinimalPng(insertBeforeIdat = exifChunk)
-        val cleaned = strip(original)
-        assertPngStructureValid(cleaned)
-        assertArrayEquals("Corrupted TIFF endian should leave eXIf unchanged", original, cleaned)
+        strip(original)
     }
 
-    @Test
-    fun strip_gpsPointerOverlapsIfd0_unchanged() {
+    @Test(expected = GpsStripUnsafeException::class)
+    fun strip_gpsPointerOverlapsIfd0_failsClosed() {
         val tiffHeader = "II".toByteArray(Charsets.US_ASCII) + int16LE(0x002A) + int32LE(8)
         // GPS pointer (8) overlaps IFD0 start (8), triggering the overlap guard
         val ifd0 = int16LE(1) +
@@ -236,13 +236,11 @@ class PngGpsStripperTest {
                 int32LE(0)
         val exifChunk = writeChunk("eXIf", tiffHeader + ifd0)
         val original = buildMinimalPng(insertBeforeIdat = exifChunk)
-        val cleaned = strip(original)
-        assertPngStructureValid(cleaned)
-        assertArrayEquals("Overlapping GPS pointer should leave eXIf unchanged", original, cleaned)
+        strip(original)
     }
 
-    @Test
-    fun strip_gpsWrongType_unchanged() {
+    @Test(expected = GpsStripUnsafeException::class)
+    fun strip_gpsWrongType_failsClosed() {
         val tiffHeader = "II".toByteArray(Charsets.US_ASCII) + int16LE(0x002A) + int32LE(8)
         // GPS pointer with type = 1 (should be 4) and count = 1
         val ifd0 = int16LE(1) +
@@ -250,13 +248,11 @@ class PngGpsStripperTest {
                 int32LE(0)
         val exifChunk = writeChunk("eXIf", tiffHeader + ifd0)
         val original = buildMinimalPng(insertBeforeIdat = exifChunk)
-        val cleaned = strip(original)
-        assertPngStructureValid(cleaned)
-        assertArrayEquals("GPS pointer with wrong type should leave eXIf unchanged", original, cleaned)
+        strip(original)
     }
 
-    @Test
-    fun strip_gpsPointerOutOfBounds_unchanged() {
+    @Test(expected = GpsStripUnsafeException::class)
+    fun strip_gpsPointerOutOfBounds_failsClosed() {
         val tiffHeader = "II".toByteArray(Charsets.US_ASCII) + int16LE(0x002A) + int32LE(8)
         // GPS pointer points well past the end of the eXIf data
         val ifd0 = int16LE(1) +
@@ -264,9 +260,7 @@ class PngGpsStripperTest {
                 int32LE(0)
         val exifChunk = writeChunk("eXIf", tiffHeader + ifd0)
         val original = buildMinimalPng(insertBeforeIdat = exifChunk)
-        val cleaned = strip(original)
-        assertPngStructureValid(cleaned)
-        assertArrayEquals("Out-of-bounds GPS pointer should leave eXIf unchanged", original, cleaned)
+        strip(original)
     }
 
     @Test(expected = IllegalStateException::class)

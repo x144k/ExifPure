@@ -7,9 +7,6 @@
     <string name="share_metadata_stripped">Metadata stripped - select app to share</string>
     <string name="share_clean_copy">Share clean copy</string>
     <string name="share_error_generic">Unable to process image. File may be corrupted or unsupported.</string>
-    <string name="share_error_corrupted">Image file appears to be corrupted or incomplete</string>
-    <string name="share_error_unsupported">Unable to read this image. It may be in an unsupported format.</string>
-    <string name="share_error_storage">Unable to save the cleaned image</string>
 
     <!-- Lock -->
     <string name="lock_title">Unlock EXIF Pure</string>

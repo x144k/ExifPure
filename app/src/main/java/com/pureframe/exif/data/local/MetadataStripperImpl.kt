@@ -8,14 +8,16 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import com.pureframe.exif.data.local.stripper.FallbackStripper
-import com.pureframe.exif.data.local.stripper.JpegGpsStripper
+import com.pureframe.exif.data.local.stripper.ImageFormat
+import com.pureframe.exif.data.local.stripper.ImageFormatSniffer
 import com.pureframe.exif.data.local.stripper.JpegStripper
-import com.pureframe.exif.data.local.stripper.PngGpsStripper
+import com.pureframe.exif.data.local.stripper.OutputFormat
 import com.pureframe.exif.data.local.stripper.PngStripper
 import com.pureframe.exif.data.model.Photo
 import com.pureframe.exif.data.model.StripMode
 import com.pureframe.exif.util.FilenameGenerator
 import kotlinx.coroutines.CancellationException
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -29,6 +31,12 @@ class MetadataStripperImpl(
 
     /**
      * Creates a clean copy of [photo] with metadata stripped according to [mode].
+     *
+     * The format is detected from the file signature, not from the declared
+     * MIME type. JPEG and PNG are stripped losslessly; other formats are
+     * re-encoded. The finished file is verified by [OutputVerifier] before it
+     * is published to MediaStore, and it is saved under the MIME type and
+     * extension of the bytes actually written.
      *
      * **Dispatcher contract:** This function performs blocking I/O and must be
      * called from a coroutine running on [Dispatchers.IO] (or an equivalent
@@ -44,37 +52,34 @@ class MetadataStripperImpl(
     ): Result<ExportResult> {
         val safeDir = sanitizeOutputDir(outputDir)
 
-        var insertedUri: android.net.Uri? = null
+        var insertedUri: Uri? = null
         var success = false
 
         return try {
-            val temp = File.createTempFile("clean", ".tmp")
+            val temp = File.createTempFile(TEMP_PREFIX, ".tmp")
             try {
-                resolver.openInputStream(photo.uri)?.use { stream ->
-                    FileOutputStream(temp).use { out ->
-                        val limited = LimitedInputStream(stream, MetadataStripper.MAX_EXPORT_BYTES)
-                        when (mode) {
-                            StripMode.ALL -> when {
-                                photo.mimeType.equals("image/jpeg", true) -> JpegStripper.strip(limited, out)
-                                photo.mimeType.equals("image/png", true) -> PngStripper.strip(limited, out)
-                                else -> FallbackStripper.strip(resolver, photo.uri, out, prefs.fallbackQuality, photo.mimeType)
-                            }
-                            StripMode.GPS_ONLY -> when {
-                                photo.mimeType.equals("image/jpeg", true) -> JpegGpsStripper.strip(limited, out)
-                                photo.mimeType.equals("image/png", true) -> PngGpsStripper.strip(limited, out)
-                                else -> FallbackStripper.strip(resolver, photo.uri, out, prefs.fallbackQuality, photo.mimeType)
-                            }
-                        }
-                    }
-                } ?: return Result.failure(Exception("Cannot read source image"))
+                val written = resolver.openInputStream(photo.uri)?.use { stream ->
+                    val input = BufferedInputStream(
+                        LimitedInputStream(stream, MetadataStripper.MAX_EXPORT_BYTES),
+                        64 * 1024
+                    )
+                    val header = peek(input, ImageFormatSniffer.HEADER_SIZE)
+                    FileOutputStream(temp).use { out -> writeClean(photo, input, header, out, mode) }
+                } ?: throw SourceUnreadableException()
 
-                val extension = photo.displayName.substringAfterLast(".", "")
+                // Fail before anything is published if forbidden metadata remains.
+                OutputVerifier.verify(temp, mode)
+
+                val extension = OutputFormat.extensionFor(
+                    written.format,
+                    photo.displayName.substringAfterLast(".", "")
+                )
                 val randomName = FilenameGenerator.generate(extension)
 
                 val relativePath = "${Environment.DIRECTORY_PICTURES}/$safeDir"
                 val values = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, randomName)
-                    put(MediaStore.Images.Media.MIME_TYPE, photo.mimeType)
+                    put(MediaStore.Images.Media.MIME_TYPE, written.format.mimeType)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         put(MediaStore.Images.Media.RELATIVE_PATH, relativePath)
                         put(MediaStore.Images.Media.IS_PENDING, 1)
@@ -86,15 +91,11 @@ class MetadataStripperImpl(
                 } else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
 
                 val uri = resolver.insert(collection, values)
-                    ?: return Result.failure(Exception("MediaStore insert failed"))
+                    ?: throw StorageWriteException("MediaStore insert failed")
                 insertedUri = uri
 
                 val output = resolver.openOutputStream(uri)
-                    ?: run {
-                        resolver.delete(uri, null, null)
-                        insertedUri = null
-                        return Result.failure(Exception("Cannot write to MediaStore"))
-                    }
+                    ?: throw StorageWriteException("Cannot write to MediaStore")
 
                 output.use { out ->
                     FileInputStream(temp).use { it.copyTo(out) }
@@ -107,7 +108,15 @@ class MetadataStripperImpl(
                 }
 
                 success = true
-                Result.success(ExportResult(uri, randomName))
+                Result.success(
+                    ExportResult(
+                        uri = uri,
+                        filename = randomName,
+                        mimeType = written.format.mimeType,
+                        reencoded = written.reencoded,
+                        downscaled = written.downscaled
+                    )
+                )
             } finally {
                 val orphan = insertedUri
                 if (!success && orphan != null) {
@@ -128,9 +137,51 @@ class MetadataStripperImpl(
         }
     }
 
+    private data class Written(val format: OutputFormat, val reencoded: Boolean, val downscaled: Boolean)
+
+    private fun writeClean(
+        photo: Photo,
+        input: BufferedInputStream,
+        header: ByteArray,
+        out: FileOutputStream,
+        mode: StripMode
+    ): Written = when (val format = ImageFormatSniffer.detect(header)) {
+        ImageFormat.JPEG -> {
+            JpegStripper.strip(input, out, mode)
+            Written(OutputFormat.JPEG, reencoded = false, downscaled = false)
+        }
+        ImageFormat.PNG -> {
+            PngStripper.strip(input, out, mode)
+            Written(OutputFormat.PNG, reencoded = false, downscaled = false)
+        }
+        else -> {
+            // Re-encoding writes no metadata at all, in either mode.
+            val target = OutputFormat.forFallback(format, ImageFormatSniffer.isLosslessWebp(header))
+            val result = FallbackStripper.strip(resolver, photo.uri, out, prefs.fallbackQuality, target)
+            Written(target, reencoded = true, downscaled = result.downscaled)
+        }
+    }
+
+    /** Reads up to [count] leading bytes and rewinds [input]. */
+    private fun peek(input: BufferedInputStream, count: Int): ByteArray {
+        input.mark(count)
+        val buf = ByteArray(count)
+        var n = 0
+        while (n < count) {
+            val r = input.read(buf, n, count - n)
+            if (r <= 0) break
+            n += r
+        }
+        input.reset()
+        return buf.copyOf(n)
+    }
+
     companion object {
         private val SAFE_DIR_PATTERN = Regex("^[a-zA-Z0-9._ -]+")
         private const val TAG = "MetadataStripper"
+
+        /** Prefix of export temp files; [com.pureframe.exif.ExifPureApplication] removes stale ones. */
+        const val TEMP_PREFIX = "clean"
 
         fun sanitizeOutputDir(dir: String): String {
             val trimmed = dir.trim()

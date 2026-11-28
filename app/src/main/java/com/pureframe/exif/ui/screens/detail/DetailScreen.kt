@@ -65,7 +65,9 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.pureframe.exif.ExifPureApplication
 import com.pureframe.exif.data.local.EncryptedPreferenceStorage
-import com.pureframe.exif.data.local.ImageTooLargeException
+import com.pureframe.exif.data.local.ExportErrors
+import com.pureframe.exif.data.local.ExportResult
+import com.pureframe.exif.data.local.stripper.FallbackStripper
 import com.pureframe.exif.data.model.ExifMetadata
 import com.pureframe.exif.data.model.Photo
 import com.pureframe.exif.data.model.StripMode
@@ -133,11 +135,11 @@ class DetailViewModel(
     val exportResult: StateFlow<String?> = _exportResult.asStateFlow()
 
     /**
-     * URI of the successfully exported clean copy.
+     * The successfully exported clean copy.
      * Non-null triggers the system share sheet; consumed via [consumeExportedUri].
      */
-    private val _exportedUri = MutableStateFlow<android.net.Uri?>(null)
-    val exportedUri: StateFlow<android.net.Uri?> = _exportedUri.asStateFlow()
+    private val _exported = MutableStateFlow<ExportResult?>(null)
+    val exported: StateFlow<ExportResult?> = _exported.asStateFlow()
 
     /**
      * EXIF metadata of the exported clean copy, loaded for the comparison feature.
@@ -221,22 +223,18 @@ class DetailViewModel(
             try {
                 val p = _photo.value ?: return@launch
                 val result = repository.exportClean(p, mode)
-                _exportResult.value = result.fold(
-                    onSuccess = { "Clean copy saved" },
-                    onFailure = {
-                        val ex = result.exceptionOrNull()
-                        ex?.let { Log.w(TAG, "Export failed: ${it.javaClass.simpleName}") }
-                        if (ex is ImageTooLargeException) "Image exceeds 200 MB size limit" else "Export failed"
-                    }
-                )
-                _exportedUri.value = result.getOrNull()
-                result.getOrNull()?.let { uri ->
+                val exported = result.getOrNull()
+                _exportResult.value = if (exported != null) {
+                    successMessage(exported)
+                } else {
+                    val ex = result.exceptionOrNull()
+                    ex?.let { Log.w(TAG, "Export failed: ${it.javaClass.simpleName}") }
+                    ExportErrors.userMessage(ex)
+                }
+                _exported.value = exported
+                exported?.let { copy ->
                     try {
-                        _exportedExif.value = withContext(Dispatchers.IO) {
-                            repository.getExif(
-                                Photo(0, uri, "", 0, 0, 0, 0, 0, "", null, null)
-                            )
-                        }
+                        _exportedExif.value = repository.getExif(copy.uri)
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
                         Log.w(TAG, "Failed to load exported EXIF: ${e.javaClass.simpleName}")
@@ -253,8 +251,23 @@ class DetailViewModel(
     /** Consumes the export result message after the snackbar has been shown. */
     fun consumeResult() { _exportResult.value = null }
 
-    /** Consumes the exported URI after the share sheet has been launched. */
-    fun consumeExportedUri() { _exportedUri.value = null }
+    /** Consumes the exported copy after the share sheet has been launched. */
+    fun consumeExportedUri() { _exported.value = null }
+
+    /** Tells the user when the copy was re-encoded or resized rather than stripped losslessly. */
+    private fun successMessage(exported: ExportResult): String {
+        if (!exported.reencoded) return "Clean copy saved"
+        val format = when (exported.mimeType) {
+            "image/png" -> "PNG"
+            "image/webp" -> "WebP"
+            else -> "JPEG"
+        }
+        return if (exported.downscaled) {
+            "Clean copy saved (re-encoded as $format and resized to ${FallbackStripper.MAX_BITMAP_DIMENSION} px)"
+        } else {
+            "Clean copy saved (re-encoded as $format)"
+        }
+    }
 
     /** Consumes the exported EXIF after the comparison card is dismissed. */
     fun consumeExportedExif() { _exportedExif.value = null }
@@ -290,7 +303,7 @@ fun DetailScreen(
     val exif by viewModel.exif.collectAsStateWithLifecycle()
     val isExporting by viewModel.isExporting.collectAsStateWithLifecycle()
     val exportResult by viewModel.exportResult.collectAsStateWithLifecycle()
-    val exportedUri by viewModel.exportedUri.collectAsStateWithLifecycle()
+    val exported by viewModel.exported.collectAsStateWithLifecycle()
     val exportedExif by viewModel.exportedExif.collectAsStateWithLifecycle()
     val isFavorite by viewModel.isFavorite.collectAsStateWithLifecycle()
 
@@ -313,11 +326,11 @@ fun DetailScreen(
     // Guard against background/finishing activity crashes on API 29+.
     // Only consume the URI on success so rotation or a transient background
     // state can retry instead of permanently losing the share opportunity.
-    LaunchedEffect(exportedUri) {
-        exportedUri?.let { uri ->
+    LaunchedEffect(exported) {
+        exported?.let { copy ->
             val intent = Intent(Intent.ACTION_SEND).apply {
-                type = photo?.mimeType ?: "image/*"
-                putExtra(Intent.EXTRA_STREAM, uri)
+                type = copy.mimeType
+                putExtra(Intent.EXTRA_STREAM, copy.uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             val launched = try {
@@ -623,13 +636,13 @@ private fun StripModeCard(
 
             StripModeRow(
                 label = "Remove All Metadata",
-                description = "Strip every EXIF tag including camera info, dates, and GPS",
+                description = "Removes EXIF, XMP, IPTC, comments and content credentials. Keeps only colour data.",
                 selected = selected == StripMode.ALL,
                 onClick = { onSelect(StripMode.ALL) }
             )
             StripModeRow(
                 label = "Remove GPS Only",
-                description = "Preserve camera info and dates; only strip location data",
+                description = "Keeps camera EXIF in JPEG and PNG. Removes GPS and every other block that can hold location. Other formats are re-encoded without metadata.",
                 selected = selected == StripMode.GPS_ONLY,
                 onClick = { onSelect(StripMode.GPS_ONLY) }
             )
