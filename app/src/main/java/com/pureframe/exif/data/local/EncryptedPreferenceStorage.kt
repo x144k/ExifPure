@@ -3,10 +3,13 @@ package com.pureframe.exif.data.local
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import java.io.IOException
 import java.security.KeyStore
+import javax.crypto.AEADBadTagException
 
 class EncryptedPreferenceStorage(context: Context) : PreferenceStorage {
     // MasterKey creation hits the Android Keystore and can take 100-300 ms on
@@ -16,14 +19,37 @@ class EncryptedPreferenceStorage(context: Context) : PreferenceStorage {
 
     /**
      * Opens the encrypted preferences. If they cannot be decrypted (for example
-     * after a restore without the original Keystore key, or Keystore damage),
-     * the store is reset to defaults instead of crashing the app on every start.
+     * after a restore without the original Keystore key), the store is reset to
+     * defaults instead of crashing the app on every start.
+     *
+     * A reset wipes favourites and history and turns the app lock off, so it
+     * only happens when the data is provably unreadable: the key no longer
+     * matches the data (as after a restore, where a new key is created), or the
+     * keyset no longer parses. Any other failure, such as the Keystore being
+     * briefly unavailable, is rethrown: one crash that keeps the data beats a
+     * silent wipe. A Keystore that stays broken crashes every start until the
+     * user clears the app's data, which still never turns the lock off silently.
      */
     @SuppressLint("ApplySharedPref") // The clear must finish before the store is reopened.
-    private fun openOrReset(context: Context): SharedPreferences = try {
-        open(context)
-    } catch (e: Exception) {
-        Log.w(TAG, "Encrypted preferences unreadable (${e.javaClass.simpleName}); resetting to defaults")
+    private fun openOrReset(context: Context): SharedPreferences {
+        try {
+            return open(context)
+        } catch (e: Exception) {
+            Log.w(TAG, "Encrypted preferences failed to open (${e.javaClass.simpleName}); retrying")
+        }
+        // The Keystore can fail for a moment right after boot or an app update.
+        SystemClock.sleep(RETRY_DELAY_MS)
+        try {
+            return open(context)
+        } catch (e: Exception) {
+            // Tink rethrows the original error, so a Keystore outage can look much like a
+            // wrong key. Only a bad tag (wrong key) or an IOException (keyset that no
+            // longer parses) proves the data is unreadable.
+            val unreadable = e is IOException ||
+                generateSequence<Throwable>(e) { it.cause }.any { it is AEADBadTagException }
+            if (!unreadable) throw e
+            Log.w(TAG, "Encrypted preferences unreadable (${e.javaClass.simpleName}); resetting to defaults")
+        }
         context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE).edit().clear().commit()
         try {
             KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -31,7 +57,7 @@ class EncryptedPreferenceStorage(context: Context) : PreferenceStorage {
         } catch (_: Exception) {
             // A missing or undeletable key is fine; open() creates a new one.
         }
-        open(context)
+        return open(context)
     }
 
     private fun open(context: Context): SharedPreferences {
@@ -168,6 +194,7 @@ class EncryptedPreferenceStorage(context: Context) : PreferenceStorage {
     companion object {
         private const val TAG = "PreferenceStorage"
         private const val FILE_NAME = "exifpure_prefs"
+        private const val RETRY_DELAY_MS = 300L
 
         const val KEY_THEME = "theme"
         const val KEY_OUTPUT_DIR = "output_dir"

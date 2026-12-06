@@ -129,6 +129,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -608,12 +609,21 @@ class GalleryViewModel(
     }
 
     /**
-     * Discards cached GPS results and scans again. Called after the user grants
-     * location access, because earlier reads saw redacted location.
+     * Discards cached GPS results, and scans again if a filter needs them (badges
+     * refill as photos are read). Called after the user grants location access,
+     * because earlier reads saw redacted location.
      */
     fun rescanExif() {
-        _exifCache.value = emptyMap()
-        if (_filterWithExif.value || _filterHasGps.value) ensureExifCache(force = true)
+        viewModelScope.launch(Dispatchers.Default) {
+            exifCacheMutex.withLock {
+                // Wait for the old scan to stop before clearing, or it could write
+                // its redacted results back into the fresh cache.
+                exifCacheJob?.cancelAndJoin()
+                exifCacheJob = null
+                _exifCache.value = emptyMap()
+            }
+            if (_filterWithExif.value || _filterHasGps.value) ensureExifCache()
+        }
     }
 
     /** Updates the search query. */
@@ -866,12 +876,22 @@ fun GalleryScreen(
         if (grants.values.any { it }) viewModel.refresh()
     }
 
+    // Cached GPS results were read while location was hidden, so rescan whenever
+    // access turns on, wherever it was granted: here, on the photo detail screen
+    // or in system settings. Saveable so a recreated activity still notices.
+    var mediaLocationGranted by rememberSaveable {
+        mutableStateOf(ExifDataSourceImpl.hasMediaLocationPermission(context))
+    }
+    fun syncMediaLocationAccess() {
+        val granted = ExifDataSourceImpl.hasMediaLocationPermission(context)
+        if (granted && !mediaLocationGranted) viewModel.rescanExif()
+        mediaLocationGranted = granted
+    }
+
     // Location access is requested only when the user asks for GPS information.
     val mediaLocationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) viewModel.rescanExif()
-    }
+    ) { syncMediaLocationAccess() }
 
     val intentSenderLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -911,6 +931,7 @@ fun GalleryScreen(
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshFavorites()
+        syncMediaLocationAccess()
     }
 
     LaunchedEffect(batchResult) {
