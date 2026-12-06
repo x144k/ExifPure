@@ -33,6 +33,27 @@ class ImageFormatTest {
         assertFalse(ImageFormatSniffer.isLosslessWebp(lossy))
     }
 
+    private fun chunk(fourcc: String, payload: ByteArray): ByteArray {
+        val size = payload.size
+        val padding = if (size % 2 == 1) ByteArray(1) else ByteArray(0)
+        return ascii(fourcc) + bytes(size and 0xFF, (size shr 8) and 0xFF, (size shr 16) and 0xFF, 0) + payload + padding
+    }
+
+    private fun webp(vararg chunks: ByteArray) = ascii("RIFF") + bytes(0, 0, 0, 0) + ascii("WEBP") + chunks.reduce { a, c -> a + c }
+
+    @Test
+    fun losslessWebp_extendedLayout() {
+        val vp8x = chunk("VP8X", ByteArray(10))
+        // Odd-sized ICC profile, so the padding byte must be skipped.
+        val icc = chunk("ICCP", ByteArray(3001))
+        assertTrue(ImageFormatSniffer.isLosslessWebp(webp(vp8x, icc, chunk("VP8L", ByteArray(20)))))
+        assertFalse(ImageFormatSniffer.isLosslessWebp(webp(vp8x, chunk("ALPH", ByteArray(5)), chunk("VP8 ", ByteArray(20)))))
+        val frame = chunk("ANMF", ByteArray(16) + chunk("VP8L", ByteArray(20)))
+        assertTrue(ImageFormatSniffer.isLosslessWebp(webp(vp8x, chunk("ANIM", ByteArray(6)), frame)))
+        // The image chunk lies past the bytes we were given.
+        assertFalse(ImageFormatSniffer.isLosslessWebp(webp(vp8x, icc, chunk("VP8L", ByteArray(20))).copyOf(100)))
+    }
+
     @Test
     fun fallbackTarget_preservesTransparencyAndLosslessness() {
         assertEquals(OutputFormat.PNG, OutputFormat.forFallback(ImageFormat.GIF, false))

@@ -44,6 +44,8 @@ internal object OutputVerifier {
         ExifInterface.TAG_MAKER_NOTE
     )
 
+    private val LOCATION_BLOCK_TAGS = listOf(ExifInterface.TAG_XMP, ExifInterface.TAG_MAKER_NOTE)
+
     /** @throws ExportVerificationException if forbidden metadata remains in [file]. */
     fun verify(file: File, mode: StripMode) {
         if (FileInputStream(file).use { MetadataScanner.containsXmp(it) }) {
@@ -53,10 +55,16 @@ internal object OutputVerifier {
         val exif = try {
             ExifInterface(file)
         } catch (_: IOException) {
-            return
+            // ExifInterface handles parse errors itself, so this means the copy
+            // could not be read at all, and an unread copy is not a verified one.
+            throw ExportVerificationException("Clean copy could not be read for verification")
         }
         if (exif.latLong != null || GPS_TAGS.any { exif.getAttribute(it) != null }) {
             throw ExportVerificationException("GPS data found in clean copy")
+        }
+        // Both modes remove these, because they can repeat the location.
+        if (LOCATION_BLOCK_TAGS.any { exif.getAttribute(it) != null }) {
+            throw ExportVerificationException("XMP or maker note found in clean copy")
         }
         if (mode == StripMode.ALL && IDENTIFYING_TAGS.any { exif.getAttribute(it) != null }) {
             throw ExportVerificationException("EXIF data found in clean copy")

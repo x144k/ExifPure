@@ -2,6 +2,7 @@ package com.pureframe.exif.data.local
 
 import android.content.ContentResolver
 import android.content.ContentValues
+import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -25,9 +26,11 @@ import java.io.IOException
 import java.io.InputStream
 
 class MetadataStripperImpl(
-    private val resolver: ContentResolver,
+    private val context: Context,
     private val prefs: PreferenceStorage
 ) : MetadataStripper {
+
+    private val resolver: ContentResolver = context.contentResolver
 
     /**
      * Creates a clean copy of [photo] with metadata stripped according to [mode].
@@ -58,13 +61,14 @@ class MetadataStripperImpl(
         return try {
             val temp = File.createTempFile(TEMP_PREFIX, ".tmp")
             try {
-                val written = resolver.openInputStream(photo.uri)?.use { stream ->
+                val source = redactedSource(photo.uri)
+                val written = resolver.openInputStream(source)?.use { stream ->
                     val input = BufferedInputStream(
                         LimitedInputStream(stream, MetadataStripper.MAX_EXPORT_BYTES),
                         64 * 1024
                     )
                     val header = peek(input, ImageFormatSniffer.HEADER_SIZE)
-                    FileOutputStream(temp).use { out -> writeClean(photo, input, header, out, mode) }
+                    FileOutputStream(temp).use { out -> writeClean(source, input, header, out, mode) }
                 } ?: throw SourceUnreadableException()
 
                 // Fail before anything is published if forbidden metadata remains.
@@ -140,7 +144,7 @@ class MetadataStripperImpl(
     private data class Written(val format: OutputFormat, val reencoded: Boolean, val downscaled: Boolean)
 
     private fun writeClean(
-        photo: Photo,
+        source: Uri,
         input: BufferedInputStream,
         header: ByteArray,
         out: FileOutputStream,
@@ -156,9 +160,34 @@ class MetadataStripperImpl(
         }
         else -> {
             // Re-encoding writes no metadata at all, in either mode.
-            val target = OutputFormat.forFallback(format, ImageFormatSniffer.isLosslessWebp(header))
-            val result = FallbackStripper.strip(resolver, photo.uri, out, prefs.fallbackQuality, target)
+            val lossless = format == ImageFormat.WEBP &&
+                ImageFormatSniffer.isLosslessWebp(peek(input, ImageFormatSniffer.WEBP_SCAN_SIZE))
+            val target = OutputFormat.forFallback(format, lossless)
+            val result = FallbackStripper.strip(resolver, source, out, prefs.fallbackQuality, target)
             Written(target, reencoded = true, downscaled = result.downscaled)
+        }
+    }
+
+    /**
+     * Once the user allows location access for the inspector, MediaStore stops
+     * redacting location in plain reads. Exports then read a redacted copy, so
+     * the strippers never see real coordinates. Redacted URIs exist from
+     * Android 12 and only for MediaStore items; anything else is read as is.
+     */
+    private fun redactedSource(uri: Uri): Uri {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || uri.authority != MediaStore.AUTHORITY) return uri
+        // Without location access, plain reads are already redacted.
+        if (!ExifDataSourceImpl.hasMediaLocationPermission(context)) return uri
+        return try {
+            val redacted = MediaStore.getRedactedUri(resolver, uri) ?: return uri
+            // A share grant covers only the original URI, so without broad photo
+            // access the redacted copy may not open even though the original does.
+            val readable = resolver.openFileDescriptor(redacted, "r")?.use { true } ?: false
+            if (readable) redacted else uri
+        } catch (e: Exception) {
+            // Only this extra layer is lost; the strippers still remove location.
+            Log.w(TAG, "Redacted read unavailable: ${e.javaClass.simpleName}")
+            uri
         }
     }
 

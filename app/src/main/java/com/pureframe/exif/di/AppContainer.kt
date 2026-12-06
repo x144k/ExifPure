@@ -21,7 +21,7 @@ class AppContainer(context: Context) {
     val prefs = EncryptedPreferenceStorage(appContext)
     val mediaStore by lazy { MediaStoreDataSourceImpl(appContext.contentResolver) }
     val exif by lazy { ExifDataSourceImpl(appContext) }
-    val stripper by lazy { MetadataStripperImpl(appContext.contentResolver, prefs) }
+    val stripper by lazy { MetadataStripperImpl(appContext, prefs) }
 
     val repository by lazy {
         PhotoRepository(mediaStore, exif, stripper, prefs)

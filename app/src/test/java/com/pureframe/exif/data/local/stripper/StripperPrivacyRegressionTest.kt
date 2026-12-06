@@ -181,6 +181,140 @@ class StripperPrivacyRegressionTest {
         stripJpeg(jpeg(exifApp1(t)), StripMode.GPS_ONLY)
     }
 
+    // ---------- GPS-only mode: location outside the GPS IFD ----------
+
+    private fun entry(tag: Int, type: Int, count: Int, value: Int) = le16(tag) + le16(type) + le32(count) + le32(value)
+
+    @Test
+    fun gpsOnly_jpeg_dropsIptcAndMakerNoteInsideExif() {
+        val make = latin1("Pixel\u0000")
+        val iptc = latin1("City=Springfield")
+        val makerNote = latin1("Panasonic\u0000Landmark=Springfield")
+        val ifd0Off = 8
+        val exifOff = ifd0Off + 2 + 3 * 12 + 4
+        val makeOff = exifOff + 2 + 12 + 4
+        val iptcOff = makeOff + make.size
+        val noteOff = iptcOff + iptc.size
+        val tiff = b('I'.code, 'I'.code) + le16(42) + le32(ifd0Off) +
+            le16(3) + entry(0x010F, 2, make.size, makeOff) + entry(0x83BB, 7, iptc.size, iptcOff) +
+            entry(0x8769, 4, 1, exifOff) + le32(0) +
+            le16(1) + entry(0x927C, 7, makerNote.size, noteOff) + le32(0) +
+            make + iptc + makerNote
+
+        val out = tiffOf(stripJpeg(jpeg(exifApp1(tiff)), StripMode.GPS_ONLY))
+
+        assertFalse(contains(out, "Springfield"))
+        assertTrue(contains(out, "Pixel"))
+        // IFD0 keeps Make and the Exif pointer in order; the Exif IFD is left empty.
+        assertEquals(2, rd16(out, ifd0Off))
+        assertEquals(0x010F, rd16(out, ifd0Off + 2))
+        assertEquals(0x8769, rd16(out, ifd0Off + 2 + 12))
+        assertEquals(0, rd16(out, exifOff))
+    }
+
+    @Test
+    fun gpsOnly_jpeg_oversizedMakerNote_isDropped() {
+        // The MakerNote claims 4000 bytes starting at IFD0's table, so it runs over
+        // both IFD tables and past the block. It must be dropped and zeroed without
+        // failing the export or touching the tables.
+        val make = latin1("Pixel\u0000")
+        val note = latin1("Landmark=Springfield")
+        val ifd0Off = 8 + make.size
+        val exifOff = ifd0Off + 2 + 2 * 12 + 4
+        val tiff = b('I'.code, 'I'.code) + le16(42) + le32(ifd0Off) + make +
+            le16(2) + entry(0x010F, 2, make.size, 8) + entry(0x8769, 4, 1, exifOff) + le32(0) +
+            le16(1) + entry(0x927C, 7, 4000, ifd0Off) + le32(0) +
+            note
+
+        val out = tiffOf(stripJpeg(jpeg(exifApp1(tiff)), StripMode.GPS_ONLY))
+
+        assertFalse(contains(out, "Springfield"))
+        assertTrue(contains(out, "Pixel"))
+        assertEquals(2, rd16(out, ifd0Off))
+        assertEquals(0x010F, rd16(out, ifd0Off + 2))
+        assertEquals(0x8769, rd16(out, ifd0Off + 2 + 12))
+        assertEquals(0, rd16(out, exifOff))
+    }
+
+    @Test(expected = GpsStripUnsafeException::class)
+    fun gpsOnly_jpeg_makerNoteOffsetPastEnd_failsClosed() {
+        val note = latin1("Landmark=Springfield")
+        val tiff = b('I'.code, 'I'.code) + le16(42) + le32(8) +
+            le16(1) + entry(0x927C, 7, note.size, 5000) + le32(0) + note
+        stripJpeg(jpeg(exifApp1(tiff)), StripMode.GPS_ONLY)
+    }
+
+    @Test(expected = GpsStripUnsafeException::class)
+    fun gpsOnly_jpeg_emptyGpsIfdBeforeExifIfd_failsClosed() {
+        // Clearing the empty GPS IFD's next pointer would wipe the Exif IFD count
+        // that starts right after it, hiding the MakerNote from the scrubber.
+        val ifd0Off = 8
+        val gpsOff = ifd0Off + 2 + 2 * 12 + 4
+        val exifOff = gpsOff + 2
+        val tiff = b('I'.code, 'I'.code) + le16(42) + le32(ifd0Off) +
+            le16(2) + entry(0x8769, 4, 1, exifOff) + entry(0x8825, 4, 1, gpsOff) + le32(0) +
+            le16(0) +
+            le16(1) + entry(0x927C, 7, 20, exifOff + 18) + le32(0) + latin1("Landmark=Springfield")
+        stripJpeg(jpeg(exifApp1(tiff)), StripMode.GPS_ONLY)
+    }
+
+    @Test(expected = GpsStripUnsafeException::class)
+    fun gpsOnly_jpeg_secondExifIfd_failsClosed() {
+        val ifd0Off = 8
+        val exifA = ifd0Off + 2 + 2 * 12 + 4
+        val exifB = exifA + 6
+        val tiff = b('I'.code, 'I'.code) + le16(42) + le32(ifd0Off) +
+            le16(2) + entry(0x8769, 4, 1, exifA) + entry(0x8769, 4, 1, exifB) + le32(0) +
+            le16(0) + le32(0) + le16(0) + le32(0)
+        stripJpeg(jpeg(exifApp1(tiff)), StripMode.GPS_ONLY)
+    }
+
+    @Test(expected = GpsStripUnsafeException::class)
+    fun gpsOnly_jpeg_secondGpsIfd_failsClosed() {
+        // IFD0 and the Exif IFD point to different GPS IFDs.
+        val ifd0Off = 8
+        val exifOff = ifd0Off + 2 + 2 * 12 + 4
+        val gpsA = exifOff + 2 + 12 + 4
+        val gpsB = gpsA + 6
+        val tiff = b('I'.code, 'I'.code) + le16(42) + le32(ifd0Off) +
+            le16(2) + entry(0x8769, 4, 1, exifOff) + entry(0x8825, 4, 1, gpsA) + le32(0) +
+            le16(1) + entry(0x8825, 4, 1, gpsB) + le32(0) +
+            le16(0) + le32(0) + le16(0) + le32(0)
+        stripJpeg(jpeg(exifApp1(tiff)), StripMode.GPS_ONLY)
+    }
+
+    @Test
+    fun gpsOnly_jpeg_gpsPointerInExifIfd_isWiped() {
+        val ifd0Off = 8
+        val exifOff = ifd0Off + 2 + 12 + 4
+        val gpsOff = exifOff + 2 + 12 + 4
+        val latOff = gpsOff + 2 + 12 + 4
+        val tiff = b('I'.code, 'I'.code) + le16(42) + le32(ifd0Off) +
+            le16(1) + entry(0x8769, 4, 1, exifOff) + le32(0) +
+            le16(1) + entry(0x8825, 4, 1, gpsOff) + le32(0) +
+            le16(1) + entry(0x0002, 5, 3, latOff) + le32(0) +
+            le32(37) + le32(1) + le32(46) + le32(1) + le32(3012) + le32(100)
+
+        val out = tiffOf(stripJpeg(jpeg(exifApp1(tiff)), StripMode.GPS_ONLY))
+
+        assertEquals(0, rd16(out, gpsOff))
+        assertTrue(out.copyOfRange(latOff, latOff + 24).all { it == 0.toByte() })
+    }
+
+    @Test(expected = GpsStripUnsafeException::class)
+    fun gpsOnly_jpeg_longIfdChain_failsClosed() {
+        // Nine chained empty IFDs; the scrubber follows at most eight.
+        var tiff = b('I'.code, 'I'.code) + le16(42) + le32(8)
+        for (i in 0 until 9) tiff += le16(0) + le32(if (i < 8) 8 + (i + 1) * 6 else 0)
+        stripJpeg(jpeg(exifApp1(tiff)), StripMode.GPS_ONLY)
+    }
+
+    @Test(expected = GpsStripUnsafeException::class)
+    fun gpsOnly_jpeg_badExifPointer_failsClosed() {
+        val tiff = b('I'.code, 'I'.code) + le16(42) + le32(8) + le16(1) + entry(0x8769, 4, 1, 5000) + le32(0)
+        stripJpeg(jpeg(exifApp1(tiff)), StripMode.GPS_ONLY)
+    }
+
     // ---------- All-metadata mode: JPEG ----------
 
     @Test
