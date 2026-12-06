@@ -745,7 +745,7 @@ private fun StripModeCard(
             )
             StripModeRow(
                 label = "Remove GPS Only",
-                description = "Keeps camera EXIF in JPEG and PNG. Removes GPS and every other block that can hold location. Other formats are re-encoded without metadata.",
+                description = "Keeps camera EXIF in JPEG and PNG, including its text fields and time zone. Removes GPS, XMP, IPTC, maker notes and comments. Other formats are re-encoded without metadata.",
                 selected = selected == StripMode.GPS_ONLY,
                 onClick = { onSelect(StripMode.GPS_ONLY) }
             )
