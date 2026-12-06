@@ -63,9 +63,34 @@ object ImageFormatSniffer {
         else -> ImageFormat.UNKNOWN
     }
 
-    /** True for a simple-format lossless WebP (first chunk `VP8L`). */
-    fun isLosslessWebp(header: ByteArray): Boolean =
-        detect(header) == ImageFormat.WEBP && header.ascii(12, 4) == "VP8L"
+    /** Leading bytes [isLosslessWebp] looks at; enough to step past a typical ICC profile. */
+    const val WEBP_SCAN_SIZE = 64 * 1024
+
+    /**
+     * True when the first image chunk of a WebP is lossless (`VP8L`). A WebP
+     * with metadata, alpha or animation uses the extended layout (`VP8X`), where
+     * other chunks come first, so the chunk list is walked to the image data.
+     * If no image chunk lies within [header], the file is treated as lossy.
+     */
+    fun isLosslessWebp(header: ByteArray): Boolean {
+        if (detect(header) != ImageFormat.WEBP) return false
+        var offset = 12L
+        while (offset + 8 <= header.size) {
+            val chunk = header.ascii(offset.toInt(), 4)
+            val size = header.le32(offset.toInt() + 4)
+            when (chunk) {
+                "VP8L" -> return true
+                "VP8 " -> return false
+                // An animation frame keeps its image chunks after a 16-byte frame header.
+                "ANMF" -> { offset += 8 + 16; continue }
+            }
+            offset += 8 + size + (size and 1) // chunks are padded to an even length
+        }
+        return false
+    }
+
+    private fun ByteArray.le32(offset: Int): Long =
+        (0 until 4).fold(0L) { acc, i -> acc or ((this[offset + i].toLong() and 0xFF) shl (8 * i)) }
 
     private fun ByteArray.matches(offset: Int, vararg expected: Int): Boolean {
         if (size < offset + expected.size) return false

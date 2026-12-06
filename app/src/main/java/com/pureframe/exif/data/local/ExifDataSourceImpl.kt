@@ -17,9 +17,10 @@ import java.io.InputStream
  * Reads EXIF for the inspector.
  *
  * On Android 10 and later, MediaStore redacts photo location unless the app
- * holds ACCESS_MEDIA_LOCATION and asks for the original bytes. When the user
- * has granted that permission, inspection reads the original. Exports never do:
- * they read the normal stream, so redaction stays as a second layer of defence.
+ * holds ACCESS_MEDIA_LOCATION. When the user has granted that permission,
+ * inspection reads the original. Exports read a redacted copy on Android 12+
+ * where possible (see [MetadataStripperImpl]), so redaction stays as a second
+ * layer of defence.
  */
 class ExifDataSourceImpl(private val context: Context) : ExifDataSource {
 
@@ -42,7 +43,7 @@ class ExifDataSourceImpl(private val context: Context) : ExifDataSource {
         return try {
             resolver.openInputStream(MediaStore.setRequireOriginal(uri))
         } catch (_: SecurityException) {
-            null
+            null // The permission can be revoked between the check and the open.
         } catch (_: UnsupportedOperationException) {
             null // Some providers do not support original access.
         }

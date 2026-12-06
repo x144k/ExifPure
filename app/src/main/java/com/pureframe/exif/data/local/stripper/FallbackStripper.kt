@@ -9,9 +9,7 @@ import android.os.Build
 import androidx.exifinterface.media.ExifInterface
 import com.pureframe.exif.data.local.ImageTooLargeException
 import com.pureframe.exif.data.local.MetadataStripper
-import java.io.BufferedInputStream
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
@@ -61,28 +59,23 @@ object FallbackStripper {
                 }
             } ?: throw IllegalArgumentException("Could not read image")
 
-            // Decode bounds and full bitmap from a single stream using mark/reset.
-            val bitmap = BufferedInputStream(FileInputStream(temp), DEFAULT_BUFFER_SIZE).use { stream ->
-                // Allow the buffer to grow up to 256 KiB so that images with
-                // large EXIF headers do not invalidate the mark before reset.
-                stream.mark(256 * 1024)
+            // Decode the bounds and the bitmap from the file in two passes. A single
+            // stream with mark/reset does not work: the WebP decoder reads the whole
+            // stream just to find the size, which invalidates the mark.
+            val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(temp.path, boundsOptions)
 
-                val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeStream(stream, null, boundsOptions)
+            val width = boundsOptions.outWidth
+            val height = boundsOptions.outHeight
 
-                val width = boundsOptions.outWidth
-                val height = boundsOptions.outHeight
+            val sampleSize = if (width > 0 && height > 0) {
+                calculateInSampleSize(width, height, MAX_BITMAP_DIMENSION, MAX_BITMAP_DIMENSION)
+            } else 1
 
-                val sampleSize = if (width > 0 && height > 0) {
-                    calculateInSampleSize(width, height, MAX_BITMAP_DIMENSION, MAX_BITMAP_DIMENSION)
-                } else 1
-
-                stream.reset()
-
-                downscaled = sampleSize > 1
-                val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-                BitmapFactory.decodeStream(stream, null, decodeOptions)
-            } ?: throw IllegalArgumentException("Could not decode image")
+            downscaled = sampleSize > 1
+            val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val bitmap = BitmapFactory.decodeFile(temp.path, decodeOptions)
+                ?: throw IllegalArgumentException("Could not decode image")
 
             // Read orientation from the original source and apply it so the
             // exported image matches the visual orientation of the original.
