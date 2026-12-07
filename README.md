@@ -139,14 +139,18 @@ Some features in this roadmap were inspired by [Imagepipe](https://codeberg.org/
 
 ## Upcoming Features
 
-- **Camera Model Name Resolution** - View readable camera names instead of cryptic manufacturer model codes.
-- **Original Integrity Hash** - Verify that your original photo files have never been modified.
-- **Export Filename Templates** - Customize filenames using date, camera name, counters, or random strings.
-- **Convert format on export** - Save clean copies as JPEG, PNG, or WebP instead of keeping the original file format.
-- **Metadata Presets** - Save named configurations like *Social Post* or *Archive* for quick one-tap selection in the export flow.
-- **Selective Metadata Whitelist** - Preserve specific information (e.g., copyright or camera model) while stripping everything else.
-- **Quick Crop, Rotate & Resize on export** - Simple pre-export cropping, rotation, and resizing. Bake orientation into the image so it displays correctly everywhere, without modifying the original.
-- **HEIC/HEIF lossless stripping** - Strip metadata from HEIC/HEIF images without quality loss. Experimental.
+- **IzzyOnDroid and F-Droid** - Install and update EXIF Pure from privacy-friendly app stores, with builds you can check against the source code.
+- **Privacy Check** - See in plain words what a photo gives away before you share it: where it was taken, the phone or camera that took it (by its real name, not a model code), serial numbers, owner names, editing apps, and hidden previews that can show the uncropped original.
+- **Lossless Proof** - After an export, see confirmation that the picture itself is identical to your original, byte for byte; only the metadata changed.
+- **Inspect Without Cleaning** - Open any image from a file manager or chat to check its metadata without saving anything.
+- **Share Without Keeping a Copy** - Share a clean copy without adding a duplicate to your gallery.
+- **Private Filenames** - Choose random names (the default), your original filename, or a simple counter. The app warns you when a filename would reveal when a photo was taken.
+- **Keep-List and Profiles** - Choose exactly which details to keep, such as orientation, date taken, or copyright, and save the choice as a profile like *Social Post* or *Archive*.
+- **Redact Before Sharing** - Crop, black out, or blur faces, addresses, screens, and license plates on the clean copy.
+- **Smaller Copies for Sharing** - Optionally shrink or convert clean copies for chat apps. Off by default, so exports stay lossless.
+- **Use Without Gallery Access** - Pick photos with Android's photo picker or the share sheet, without granting storage access.
+- **Lossless HEIC/HEIF/AVIF Stripping** - Clean modern phone photos without converting them to JPEG or lowering their resolution. Experimental.
+- **Keep HDR Photos HDR** - Clean copies of Ultra HDR photos keep their extra brightness information. Experimental.
 
 ---
 
