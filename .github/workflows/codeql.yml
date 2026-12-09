@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       # Kotlin needs a real build for extraction, so build-mode stays autobuild.
       # Path filters in a config file do not limit autobuild scans, so none is used.
