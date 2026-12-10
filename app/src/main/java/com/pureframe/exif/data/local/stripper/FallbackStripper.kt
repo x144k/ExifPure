@@ -3,16 +3,21 @@ package com.pureframe.exif.data.local.stripper
 import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.PorterDuff
 import android.net.Uri
 import android.os.Build
 import androidx.exifinterface.media.ExifInterface
 import com.pureframe.exif.data.local.ImageTooLargeException
 import com.pureframe.exif.data.local.MetadataStripper
+import com.pureframe.exif.data.local.NotEnoughMemoryException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import kotlin.math.roundToInt
 
 /**
  * Re-encodes formats that cannot be stripped losslessly (HEIF, AVIF, WebP,
@@ -20,12 +25,28 @@ import java.io.OutputStream
  * writes none. The source orientation is applied to the pixels.
  *
  * Limits: images larger than [MAX_BITMAP_DIMENSION] on either side are
- * downsampled to bound memory use, animations keep only their first frame,
- * and HDR gain maps are dropped.
+ * scaled down to fit it, animations keep only their first frame, HDR gain
+ * maps are dropped, and transparency is lost in JPEG copies.
  */
 object FallbackStripper {
 
     const val MAX_BITMAP_DIMENSION = 4096
+
+    /**
+     * Most pixels decoded before the final scale (about 134 MB at 4 bytes each).
+     * Decoders only sample by powers of two, so without this headroom a 4097 px
+     * image would have to be halved to 2048 px. Images just past the budget are
+     * still halved (a 5800 px square comes out at 2900 px).
+     */
+    private const val DECODE_PIXEL_BUDGET = 2L * MAX_BITMAP_DIMENSION * MAX_BITMAP_DIMENSION
+
+    private const val MAX_SAMPLE_SIZE = 1 shl 20
+
+    /**
+     * One re-encode at a time. Each can hold a few hundred MB of bitmaps, and
+     * batch export runs several exports in parallel.
+     */
+    private val renderLock = Any()
 
     /** What the re-encode did, so the UI can tell the user. */
     data class Result(val downscaled: Boolean)
@@ -68,15 +89,6 @@ object FallbackStripper {
             val width = boundsOptions.outWidth
             val height = boundsOptions.outHeight
 
-            val sampleSize = if (width > 0 && height > 0) {
-                calculateInSampleSize(width, height, MAX_BITMAP_DIMENSION, MAX_BITMAP_DIMENSION)
-            } else 1
-
-            downscaled = sampleSize > 1
-            val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            val bitmap = BitmapFactory.decodeFile(temp.path, decodeOptions)
-                ?: throw IllegalArgumentException("Could not decode image")
-
             // Read orientation from the original source and apply it so the
             // exported image matches the visual orientation of the original.
             // If the source becomes unreadable between the temp copy and this
@@ -94,51 +106,41 @@ object FallbackStripper {
                 ExifInterface.ORIENTATION_NORMAL
             }
 
-            val matrix = Matrix().apply {
-                when (orientation) {
-                    ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
-                    ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
-                    ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(270f)
-                    ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
-                    ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
-                    ExifInterface.ORIENTATION_TRANSPOSE -> {
-                        postRotate(90f)
-                        postScale(-1f, 1f)
-                    }
-                    ExifInterface.ORIENTATION_TRANSVERSE -> {
-                        postRotate(270f)
-                        postScale(-1f, 1f)
-                    }
+            synchronized(renderLock) {
+                val rotatedBitmap = renderWithRetry(temp.path, width, height, orientation)
+                downscaled = width > 0 && height > 0 &&
+                    maxOf(rotatedBitmap.width, rotatedBitmap.height) < maxOf(width, height)
+
+                // An HDR gain map would make the encoder write Ultra HDR XMP and a
+                // second image. The lossless JPEG path drops gain maps too.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && rotatedBitmap.hasGainmap()) {
+                    rotatedBitmap.gainmap = null
                 }
-            }
 
-            val rotatedBitmap = if (matrix.isIdentity) {
-                bitmap
-            } else {
-                Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-                    .also { bitmap.recycle() }
-            }
+                val (compressFormat, effectiveQuality) = compressSettings(format, quality)
 
-            // An HDR gain map would make the encoder write Ultra HDR XMP and a
-            // second image. The lossless JPEG path drops gain maps too.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && rotatedBitmap.hasGainmap()) {
-                rotatedBitmap.gainmap = null
-            }
-
-            val (compressFormat, effectiveQuality) = compressSettings(format, quality)
-
-            // compress() returns false when the output stream fails mid-write
-            // (e.g. disk full). Treat this as a fatal error rather than silently
-            // producing a truncated file. Recycle in finally so the bitmap is
-            // always freed even if the OutputStream throws during compression.
-            try {
-                if (!rotatedBitmap.compress(compressFormat, effectiveQuality, output)) {
-                    throw IOException("Bitmap compression failed")
+                // JPEG has no alpha channel, and the encoder turns transparent pixels
+                // black. render() always returns a mutable bitmap, so paint white
+                // behind the image in place instead of allocating another copy.
+                // Only decoders that read alpha get here: AVIF on 14+, HEIC on 16+
+                // (earlier versions decode HEIF as opaque).
+                if (compressFormat == Bitmap.CompressFormat.JPEG && rotatedBitmap.hasAlpha()) {
+                    Canvas(rotatedBitmap).drawColor(Color.WHITE, PorterDuff.Mode.DST_OVER)
                 }
-            } finally {
-                // Native bitmap memory is not reclaimed until GC on API < 30.
-                // Explicitly recycle to prevent native OOM during batch exports.
-                rotatedBitmap.recycle()
+
+                // compress() returns false when the output stream fails mid-write
+                // (e.g. disk full). Treat this as a fatal error rather than silently
+                // producing a truncated file. Recycle in finally so the bitmap is
+                // always freed even if the OutputStream throws during compression.
+                try {
+                    if (!rotatedBitmap.compress(compressFormat, effectiveQuality, output)) {
+                        throw IOException("Bitmap compression failed")
+                    }
+                } finally {
+                    // Native bitmap memory is not reclaimed until GC on API < 30.
+                    // Explicitly recycle to prevent native OOM during batch exports.
+                    rotatedBitmap.recycle()
+                }
             }
         } finally {
             if (!temp.delete()) {
@@ -163,17 +165,123 @@ object FallbackStripper {
                 else Bitmap.CompressFormat.WEBP to 100
         }
 
-    private fun calculateInSampleSize(
-        srcWidth: Int, srcHeight: Int,
-        reqWidth: Int, reqHeight: Int
-    ): Int {
-        var inSampleSize = 1
-        // Cap inSampleSize before it overflows for pathological inputs.
-        while (inSampleSize < Int.MAX_VALUE / 2 &&
-            (srcWidth / inSampleSize > reqWidth || srcHeight / inSampleSize > reqHeight)
-        ) {
-            inSampleSize *= 2
+    /**
+     * Renders at the sharpest size that fits in memory, then retries once at a
+     * smaller size. Below Android 8 bitmaps live on the small Java heap, so those
+     * versions start at the plain power-of-two fit.
+     */
+    private fun renderWithRetry(path: String, width: Int, height: Int, orientation: Int): Bitmap {
+        val first = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            sampleSizeFor(width, height)
+        } else {
+            fitSampleSize(width, height)
         }
-        return inSampleSize
+        try {
+            return render(path, first, orientation)
+        } catch (_: OutOfMemoryError) {
+            // Fall through to the smaller decode.
+        } catch (e: IllegalArgumentException) {
+            // From Android 8 a decode that cannot get memory returns null instead of
+            // throwing. Without known bounds the file is unreadable, so give up.
+            if (width <= 0 || height <= 0) throw e
+        }
+        val second = maxOf(fitSampleSize(width, height), first * 2)
+        return try {
+            render(path, second, orientation)
+        } catch (_: OutOfMemoryError) {
+            throw NotEnoughMemoryException()
+        }
     }
+
+    /**
+     * Decodes [path] at [sampleSize], then applies [orientation] and, when the
+     * result is still larger than [MAX_BITMAP_DIMENSION], scales it to fit, all
+     * in one transform so only one extra bitmap is allocated. The result is
+     * mutable: either the decode itself or a new bitmap from createBitmap.
+     */
+    private fun render(path: String, sampleSize: Int, orientation: Int): Bitmap {
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inMutable = true
+        }
+        val bitmap = BitmapFactory.decodeFile(path, options)
+            ?: throw IllegalArgumentException("Could not decode image")
+        val matrix = orientationMatrix(orientation)
+        // Orientations 5 to 8 turn the image a quarter turn, and the scale applies after it.
+        val quarterTurn = orientation in ExifInterface.ORIENTATION_TRANSPOSE..ExifInterface.ORIENTATION_ROTATE_270
+        val w = if (quarterTurn) bitmap.height else bitmap.width
+        val h = if (quarterTurn) bitmap.width else bitmap.height
+        val (fitW, fitH) = fitSize(w, h)
+        if (fitW != w || fitH != h) matrix.postScale(fitW.toFloat() / w, fitH.toFloat() / h)
+        if (matrix.isIdentity) return bitmap
+        return try {
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun orientationMatrix(orientation: Int) = Matrix().apply {
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                postRotate(90f)
+                postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                postRotate(270f)
+                postScale(-1f, 1f)
+            }
+        }
+    }
+
+    /**
+     * Size with the longer side brought down to [MAX_BITMAP_DIMENSION], or the
+     * input size if it already fits. A very thin image keeps at least one pixel
+     * on its short side, so it stretches slightly instead of vanishing.
+     */
+    internal fun fitSize(width: Int, height: Int): Pair<Int, Int> {
+        val longSide = maxOf(width, height)
+        if (longSide <= MAX_BITMAP_DIMENSION) return width to height
+        val scale = MAX_BITMAP_DIMENSION.toDouble() / longSide
+        fun fit(side: Int) = if (side == longSide) MAX_BITMAP_DIMENSION else maxOf(1, (side * scale).roundToInt())
+        return fit(width) to fit(height)
+    }
+
+    /**
+     * Smallest power-of-two sample size whose decode stays within
+     * [DECODE_PIXEL_BUDGET]. The decode may still be larger than
+     * [MAX_BITMAP_DIMENSION]; [render] scales it down the rest of the way.
+     */
+    internal fun sampleSizeFor(width: Int, height: Int): Int {
+        if (width <= 0 || height <= 0) return 1
+        var sample = 1
+        // Cap the sample size before it overflows for pathological inputs.
+        while (sample < MAX_SAMPLE_SIZE &&
+            (width / sample).toLong() * (height / sample) > DECODE_PIXEL_BUDGET
+        ) {
+            sample *= 2
+        }
+        return sample
+    }
+
+    /**
+     * The smallest power-of-two sample size that alone fits
+     * [MAX_BITMAP_DIMENSION]. Used before Android 8 and for the retry.
+     */
+    internal fun fitSampleSize(width: Int, height: Int): Int {
+        if (width <= 0 || height <= 0) return 1
+        var sample = 1
+        while (sample < MAX_SAMPLE_SIZE &&
+            (width / sample > MAX_BITMAP_DIMENSION || height / sample > MAX_BITMAP_DIMENSION)
+        ) {
+            sample *= 2
+        }
+        return sample
+    }
+
 }

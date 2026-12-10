@@ -2,6 +2,7 @@ package com.pureframe.exif.data.local
 
 import androidx.exifinterface.media.ExifInterface
 import com.pureframe.exif.data.local.stripper.MetadataScanner
+import com.pureframe.exif.data.local.stripper.OrientationExif
 import com.pureframe.exif.data.model.StripMode
 import java.io.File
 import java.io.FileInputStream
@@ -11,7 +12,9 @@ import java.io.IOException
  * Independent check of a finished clean copy, run before it is published.
  *
  * It reads the file with [ExifInterface] (a different parser from the
- * strippers) and scans the raw bytes for XMP. If the copy still holds data the
+ * strippers) and scans the raw bytes for XMP. In "Remove All Metadata" mode it
+ * also walks the file's EXIF blocks itself: the only one allowed is the
+ * orientation block the strippers write. If the copy still holds data the
  * selected mode must remove, the export fails instead of reporting success.
  */
 internal object OutputVerifier {
@@ -67,6 +70,19 @@ internal object OutputVerifier {
             throw ExportVerificationException("XMP or maker note found in clean copy")
         }
         if (mode == StripMode.ALL && IDENTIFYING_TAGS.any { exif.getAttribute(it) != null }) {
+            throw ExportVerificationException("EXIF data found in clean copy")
+        }
+        if (mode == StripMode.ALL) verifyOrientationOnly(file)
+    }
+
+    /** ExifInterface cannot list every tag, so the EXIF blocks are compared byte for byte. */
+    private fun verifyOrientationOnly(file: File) {
+        val blocks = try {
+            FileInputStream(file).use { MetadataScanner.exifBlocks(it) }
+        } catch (_: IOException) {
+            throw ExportVerificationException("Clean copy could not be read for verification")
+        }
+        if (blocks.size > 1 || blocks.any { !OrientationExif.isOrientationOnly(it) }) {
             throw ExportVerificationException("EXIF data found in clean copy")
         }
     }

@@ -5,6 +5,7 @@ import com.pureframe.exif.data.model.StripMode
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -313,6 +314,170 @@ class StripperPrivacyRegressionTest {
     fun gpsOnly_jpeg_badExifPointer_failsClosed() {
         val tiff = b('I'.code, 'I'.code) + le16(42) + le32(8) + le16(1) + entry(0x8769, 4, 1, 5000) + le32(0)
         stripJpeg(jpeg(exifApp1(tiff)), StripMode.GPS_ONLY)
+    }
+
+    @Test
+    fun gpsOnly_jpeg_exifPointerInIfd1_isWiped() {
+        // ExifInterface follows an Exif pointer in the thumbnail IFD, so the scrubber must too.
+        val ifd0Off = 8
+        val ifd1Off = ifd0Off + 2 + 4
+        val exifOff = ifd1Off + 2 + 12 + 4
+        val gpsOff = exifOff + 2 + 12 + 4
+        val latOff = gpsOff + 2 + 12 + 4
+        val tiff = b('I'.code, 'I'.code) + le16(42) + le32(ifd0Off) +
+            le16(0) + le32(ifd1Off) +
+            le16(1) + entry(0x8769, 4, 1, exifOff) + le32(0) +
+            le16(1) + entry(0x8825, 4, 1, gpsOff) + le32(0) +
+            le16(1) + entry(0x0002, 5, 3, latOff) + le32(0) +
+            le32(37) + le32(1) + le32(46) + le32(1) + le32(3012) + le32(100)
+
+        val out = tiffOf(stripJpeg(jpeg(exifApp1(tiff)), StripMode.GPS_ONLY))
+
+        assertEquals(0, rd16(out, gpsOff))
+        assertTrue(out.copyOfRange(latOff, latOff + 24).all { it == 0.toByte() })
+    }
+
+    private fun assertLinkedIfdRejected(tiff: ByteArray, message: String = "Linked IFD holds more metadata") {
+        val e = assertThrows(GpsStripUnsafeException::class.java) {
+            stripJpeg(jpeg(exifApp1(tiff)), StripMode.GPS_ONLY)
+        }
+        assertEquals(message, e.message)
+    }
+
+    @Test
+    fun gpsOnly_jpeg_gpsBehindExifNextPointer_failsClosed() {
+        // The Exif IFD's next pointer leads to an IFD holding a GPS pointer. The
+        // Exif IFD needs an entry, because ExifInterface stops at an empty one.
+        val ifd0Off = 8
+        val exifOff = ifd0Off + 2 + 12 + 4
+        val sideOff = exifOff + 2 + 12 + 4
+        val gpsOff = sideOff + 2 + 12 + 4
+        val latOff = gpsOff + 2 + 12 + 4
+        val tiff = b('I'.code, 'I'.code) + le16(42) + le32(ifd0Off) +
+            le16(1) + entry(0x8769, 4, 1, exifOff) + le32(0) +
+            le16(1) + entry(0x8827, 3, 1, 100) + le32(sideOff) +
+            le16(1) + entry(0x8825, 4, 1, gpsOff) + le32(0) +
+            le16(1) + entry(0x0002, 5, 3, latOff) + le32(0) +
+            le32(37) + le32(1) + le32(46) + le32(1) + le32(3012) + le32(100)
+        assertLinkedIfdRejected(tiff)
+    }
+
+    @Test
+    fun gpsOnly_jpeg_xmpInInteropIfd_failsClosed() {
+        val ifd0Off = 8
+        val exifOff = ifd0Off + 2 + 12 + 4
+        val interopOff = exifOff + 2 + 12 + 4
+        val tiff = b('I'.code, 'I'.code) + le16(42) + le32(ifd0Off) +
+            le16(1) + entry(0x8769, 4, 1, exifOff) + le32(0) +
+            le16(1) + entry(0xA005, 4, 1, interopOff) + le32(0) +
+            le16(1) + le16(0x02BC) + le16(7) + le32(4) + latin1("<x:x") + le32(0)
+        assertLinkedIfdRejected(tiff)
+    }
+
+    @Test
+    fun gpsOnly_jpeg_iptcInSubIfd_failsClosed() {
+        val ifd0Off = 8
+        val subOff = ifd0Off + 2 + 12 + 4
+        val tiff = b('I'.code, 'I'.code) + le16(42) + le32(ifd0Off) +
+            le16(1) + entry(0x014A, 4, 1, subOff) + le32(0) +
+            le16(1) + le16(0x83BB) + le16(7) + le32(4) + latin1("City") + le32(0)
+        assertLinkedIfdRejected(tiff)
+    }
+
+    @Test
+    fun gpsOnly_jpeg_interopInIfd1_failsClosed() {
+        // IFD1 doubles as the Exif IFD, and its Interop IFD holds XMP.
+        val ifd0Off = 8
+        val ifd1Off = ifd0Off + 2 + 12 + 4
+        val interopOff = ifd1Off + 2 + 12 + 4
+        val tiff = b('I'.code, 'I'.code) + le16(42) + le32(ifd0Off) +
+            le16(1) + entry(0x8769, 4, 1, ifd1Off) + le32(ifd1Off) +
+            le16(1) + entry(0xA005, 4, 1, interopOff) + le32(0) +
+            le16(1) + le16(0x02BC) + le16(7) + le32(4) + latin1("<x:x") + le32(0)
+        assertLinkedIfdRejected(tiff)
+    }
+
+    @Test
+    fun gpsOnly_jpeg_iptcInSecondSubIfd_failsClosed() {
+        val ifd0Off = 8
+        val arrayOff = ifd0Off + 2 + 12 + 4
+        val subA = arrayOff + 8
+        val subB = subA + 2 + 4
+        val tiff = b('I'.code, 'I'.code) + le16(42) + le32(ifd0Off) +
+            le16(1) + entry(0x014A, 4, 2, arrayOff) + le32(0) +
+            le32(subA) + le32(subB) +
+            le16(0) + le32(0) +
+            le16(1) + le16(0x83BB) + le16(7) + le32(4) + latin1("City") + le32(0)
+        assertLinkedIfdRejected(tiff)
+    }
+
+    @Test
+    fun gpsOnly_jpeg_shortInteropPointer_failsClosed() {
+        // Readers decode a SHORT pointer from the first two bytes, not all four.
+        val ifd0Off = 8
+        val exifOff = ifd0Off + 2 + 12 + 4
+        val tiff = b('I'.code, 'I'.code) + le16(42) + le32(ifd0Off) +
+            le16(1) + entry(0x8769, 4, 1, exifOff) + le32(0) +
+            le16(1) + entry(0xA005, 3, 1, exifOff) + le32(0)
+        assertLinkedIfdRejected(tiff, "Unexpected Interop pointer format (type 3)")
+    }
+
+    @Test
+    fun gpsOnly_jpeg_dropRevealsLinkedIfd_failsClosed() {
+        // The Interop IFD claims 1029 entries, too many to fit, so the checks skip
+        // it. Zeroing the dropped MakerNote clears the high byte of that count,
+        // which leaves a valid 5-entry IFD with a GPS pointer in its second entry.
+        val ifd0Off = 8
+        val exifOff = ifd0Off + 2 + 12 + 4
+        val interopOff = exifOff + 2 + 2 * 12 + 4
+        val gpsOff = interopOff + 2 + 5 * 12 + 4
+        val latOff = gpsOff + 2 + 12 + 4
+        val filler = entry(0x1000, 3, 1, 0)
+        val tiff = b('I'.code, 'I'.code) + le16(42) + le32(ifd0Off) +
+            le16(1) + entry(0x8769, 4, 1, exifOff) + le32(0) +
+            le16(2) + entry(0x927C, 7, 5, interopOff + 1) + entry(0xA005, 4, 1, interopOff) + le32(0) +
+            le16(1029) + filler + entry(0x8825, 4, 1, gpsOff) + filler + filler + filler + le32(0) +
+            le16(1) + entry(0x0002, 5, 3, latOff) + le32(0) +
+            le32(37) + le32(1) + le32(46) + le32(1) + le32(3012) + le32(100)
+        assertLinkedIfdRejected(tiff)
+    }
+
+    @Test
+    fun gpsOnly_jpeg_interopIfd_isKept() {
+        // A normal Interop IFD ("R98") must not trip the check on IFDs behind the Exif IFD.
+        val ifd0Off = 8
+        val exifOff = ifd0Off + 2 + 12 + 4
+        val interopOff = exifOff + 2 + 12 + 4
+        val tiff = b('I'.code, 'I'.code) + le16(42) + le32(ifd0Off) +
+            le16(1) + entry(0x8769, 4, 1, exifOff) + le32(0) +
+            le16(1) + entry(0xA005, 4, 1, interopOff) + le32(0) +
+            le16(1) + le16(0x0001) + le16(2) + le32(4) + latin1("R98\u0000") + le32(0)
+
+        val out = tiffOf(stripJpeg(jpeg(exifApp1(tiff)), StripMode.GPS_ONLY))
+
+        assertArrayEquals(tiff, out.copyOfRange(0, tiff.size))
+    }
+
+    @Test
+    fun gpsOnly_jpeg_bigEndian_isWiped() {
+        fun be16(v: Int) = b((v shr 8) and 0xFF, v and 0xFF)
+        fun be32(v: Int) = b((v ushr 24) and 0xFF, (v shr 16) and 0xFF, (v shr 8) and 0xFF, v and 0xFF)
+        fun beEntry(tag: Int, type: Int, count: Int, value: Int) = be16(tag) + be16(type) + be32(count) + be32(value)
+        val ifd0Off = 8
+        val gpsOff = ifd0Off + 2 + 2 * 12 + 4
+        val latOff = gpsOff + 2 + 12 + 4
+        val makeOff = latOff + 24
+        val tiff = b('M'.code, 'M'.code) + be16(42) + be32(ifd0Off) +
+            be16(2) + beEntry(0x010F, 2, 6, makeOff) + beEntry(0x8825, 4, 1, gpsOff) + be32(0) +
+            be16(1) + beEntry(0x0002, 5, 3, latOff) + be32(0) +
+            be32(37) + be32(1) + be32(46) + be32(1) + be32(3012) + be32(100) +
+            latin1("Pixel\u0000")
+
+        val out = tiffOf(stripJpeg(jpeg(exifApp1(tiff)), StripMode.GPS_ONLY))
+
+        assertEquals(0, rd16(out, gpsOff))
+        assertTrue(out.copyOfRange(gpsOff, makeOff).all { it == 0.toByte() })
+        assertTrue(contains(out, "Pixel"))
     }
 
     // ---------- All-metadata mode: JPEG ----------

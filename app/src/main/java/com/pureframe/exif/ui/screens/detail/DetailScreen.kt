@@ -9,6 +9,7 @@ import android.content.Intent
 import android.text.format.Formatter
 import android.util.Log
 import android.view.HapticFeedbackConstants
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,7 +70,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.pureframe.exif.ExifPureApplication
-import com.pureframe.exif.data.local.EncryptedPreferenceStorage
 import com.pureframe.exif.data.local.ExportErrors
 import com.pureframe.exif.data.local.ExportResult
 import com.pureframe.exif.data.local.stripper.FallbackStripper
@@ -109,7 +109,7 @@ import java.util.Locale
  *
  * ## Strip mode
  * The user selects a mode via radio buttons in the UI. The default is pulled from
- * [EncryptedPreferenceStorage.defaultStripMode] on ViewModel creation.
+ * [PhotoRepository.getDefaultStripMode] on ViewModel creation.
  */
 class DetailViewModel(
     private val repository: PhotoRepository,
@@ -180,11 +180,7 @@ class DetailViewModel(
             favoriteMutex.withLock {
                 _isFavorite.value = repository.isFavorite(photoId)
             }
-            _defaultStripMode.value = if (repository.getDefaultStripMode() == EncryptedPreferenceStorage.STRIP_GPS) {
-                StripMode.GPS_ONLY
-            } else {
-                StripMode.ALL
-            }
+            _defaultStripMode.value = repository.getDefaultStripMode()
             _hapticEnabled = repository.getHapticEnabled()
         }
     }
@@ -251,10 +247,11 @@ class DetailViewModel(
      * 2. Call [MetadataStripper.createCleanCopy] with the chosen [mode].
      * 3. On success: log the export, set [_exportedUri] (triggers share sheet),
      *    and load the clean copy's EXIF into [_exportedExif] for comparison.
-     * 4. On failure: set [_exportResult] to the error message.
+     * 4. On failure: set [_exportResult] to the error message and clear the
+     *    previous comparison.
      * 5. Set [_isExporting] false.
      *
-     * @param mode [StripMode.ALL] removes all metadata; [StripMode.GPS_ONLY] removes only GPS.
+     * @param mode [StripMode.ALL] keeps only colour data and orientation; [StripMode.GPS_ONLY] keeps camera EXIF.
      */
     fun exportClean(mode: StripMode) {
         if (!exportGuard.compareAndSet(false, true)) return
@@ -272,6 +269,10 @@ class DetailViewModel(
                     ExportErrors.userMessage(ex)
                 }
                 _exported.value = exported
+                // A failed export must not leave the previous comparison on screen. It is
+                // cleared here rather than at the start so the layout does not jump while
+                // the export runs.
+                if (exported == null) _exportedExif.value = null
                 exported?.let { copy ->
                     try {
                         _exportedExif.value = repository.getExif(copy.uri)
@@ -303,7 +304,7 @@ class DetailViewModel(
             else -> "JPEG"
         }
         return if (exported.downscaled) {
-            "Clean copy saved (re-encoded as $format and resized to ${FallbackStripper.MAX_BITMAP_DIMENSION} px)"
+            "Clean copy saved (re-encoded as $format and resized to fit ${FallbackStripper.MAX_BITMAP_DIMENSION} px)"
         } else {
             "Clean copy saved (re-encoded as $format)"
         }
@@ -379,6 +380,14 @@ fun DetailScreen(
     // state can retry instead of permanently losing the share opportunity.
     LaunchedEffect(exported) {
         exported?.let { copy ->
+            // The comparison card loads at the top of the screen; start there so it
+            // is in view above the share sheet and when the user comes back. The top
+            // priority stops a fling or drag still in progress; with the default
+            // priority a dragging finger would cancel this effect, and the share
+            // sheet would never open.
+            scrollState.scroll(MutatePriority.PreventUserInput) {
+                scrollBy(-scrollState.value.toFloat())
+            }
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = copy.mimeType
                 putExtra(Intent.EXTRA_STREAM, copy.uri)
@@ -475,6 +484,17 @@ fun DetailScreen(
             ) {
                 Spacer(modifier = Modifier.height(16.dp))
 
+                // Export comparison, at the top so the share sheet that opens after
+                // an export does not hide it.
+                if (exportedExif != null && exif != null) {
+                    ComparisonCard(
+                        original = exif!!,
+                        clean = exportedExif!!,
+                        onDismiss = { viewModel.consumeExportedExif() }
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+
                 // Photo preview
                 Card(
                     shape = RoundedCornerShape(16.dp),
@@ -523,16 +543,6 @@ fun DetailScreen(
                 )
 
                 Spacer(modifier = Modifier.height(16.dp))
-
-                // Export comparison
-                if (exportedExif != null && exif != null) {
-                    ComparisonCard(
-                        original = exif!!,
-                        clean = exportedExif!!,
-                        onDismiss = { viewModel.consumeExportedExif() }
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
 
                 // Extra bottom padding so the FAB never obscures content
                 Spacer(modifier = Modifier.height(80.dp))
@@ -739,7 +749,7 @@ private fun StripModeCard(
 
             StripModeRow(
                 label = "Remove All Metadata",
-                description = "Removes EXIF, XMP, IPTC, comments and content credentials. Keeps only colour data.",
+                description = "Removes EXIF, XMP, IPTC, comments and content credentials. Keeps only colour data and orientation.",
                 selected = selected == StripMode.ALL,
                 onClick = { onSelect(StripMode.ALL) }
             )
