@@ -9,12 +9,10 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.pureframe.exif.data.local.EncryptedPreferenceStorage
 import com.pureframe.exif.data.local.ExportErrors
 import com.pureframe.exif.data.local.ImageTooLargeException
 import com.pureframe.exif.data.local.MetadataStripper
 import com.pureframe.exif.data.model.Photo
-import com.pureframe.exif.data.model.StripMode
 import com.pureframe.exif.data.repository.PhotoRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -133,12 +131,7 @@ class ShareViewModel(
 
                         ensureActive()
 
-                        val mode = if (defaultMode == EncryptedPreferenceStorage.STRIP_GPS) {
-                            StripMode.GPS_ONLY
-                        } else {
-                            StripMode.ALL
-                        }
-                        val exportResult = repository.exportClean(photo, mode)
+                        val exportResult = repository.exportClean(photo, defaultMode)
                         val exception = exportResult.exceptionOrNull()
                         if (exception != null) {
                             Log.w(TAG, "Export failed for image #${index + 1}: ${exception.javaClass.simpleName}")

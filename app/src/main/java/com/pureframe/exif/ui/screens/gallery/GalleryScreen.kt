@@ -162,9 +162,6 @@ private const val GRID_LARGE = "large"
 private const val VIEW_PHOTOS = "photos"
 private const val VIEW_ALBUMS = "albums"
 
-private const val STRIP_ALL = "all"
-private const val STRIP_GPS = "gps"
-
 private const val UNKNOWN_BUCKET_ID = "unknown"
 
 private const val TAG = "GalleryViewModel"
@@ -266,9 +263,9 @@ class GalleryViewModel(
     val hapticEnabledFlow: StateFlow<Boolean> = _hapticEnabled.asStateFlow()
     val hapticEnabled: Boolean get() = _hapticEnabled.value
 
-    private val _defaultStripMode = MutableStateFlow(STRIP_ALL)
-    val defaultStripModeFlow: StateFlow<String> = _defaultStripMode.asStateFlow()
-    val defaultStripMode: String get() = _defaultStripMode.value
+    private val _defaultStripMode = MutableStateFlow(StripMode.ALL)
+    val defaultStripModeFlow: StateFlow<StripMode> = _defaultStripMode.asStateFlow()
+    val defaultStripMode: StripMode get() = _defaultStripMode.value
 
     // Derived photo list computed off the main thread.
     val displayedPhotos: StateFlow<List<Photo>> = combine(
@@ -1287,7 +1284,7 @@ private fun SearchTopAppBar(
 private fun SelectionTopAppBar(
     selectedCount: Int,
     isBusy: Boolean,
-    defaultStripMode: String,
+    defaultStripMode: StripMode,
     onClearSelection: () -> Unit,
     onDeleteClick: () -> Unit,
     onShareClick: (StripMode) -> Unit
@@ -1307,14 +1304,7 @@ private fun SelectionTopAppBar(
                 Icon(Icons.Filled.Delete, contentDescription = "Delete")
             }
             IconButton(
-                onClick = {
-                    val mode = if (defaultStripMode == STRIP_GPS) {
-                        StripMode.GPS_ONLY
-                    } else {
-                        StripMode.ALL
-                    }
-                    onShareClick(mode)
-                },
+                onClick = { onShareClick(defaultStripMode) },
                 enabled = !isBusy
             ) {
                 Icon(Icons.Filled.Share, contentDescription = "Share Clean")

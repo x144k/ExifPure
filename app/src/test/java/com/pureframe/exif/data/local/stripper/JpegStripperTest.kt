@@ -54,6 +54,39 @@ class JpegStripperTest {
     }
 
     @Test
+    fun strip_orientation_keptAlone() {
+        val prefix = "Exif\u0000\u0000".toByteArray(Charsets.ISO_8859_1)
+        val app1 = segment(0xE1, prefix + testTiff(true, makeEntry(true), orientationEntry(6, true)))
+
+        val cleaned = strip(buildMinimalJpeg(insertAfterSoi = app1))
+
+        val expected = buildMinimalJpeg(insertAfterSoi = segment(0xE1, prefix + OrientationExif.tiff(6)))
+        assertArrayEquals(expected, cleaned)
+    }
+
+    @Test
+    fun strip_orientation_onlyFirstExif() {
+        val prefix = "Exif\u0000\u0000".toByteArray(Charsets.ISO_8859_1)
+        val first = segment(0xE1, prefix + testTiff(false, makeEntry(false)))
+        val second = segment(0xE1, prefix + testTiff(false, orientationEntry(3, false)))
+
+        val cleaned = strip(buildMinimalJpeg(insertAfterSoi = first + second))
+
+        assertFalse("No orientation in the first EXIF, so no EXIF at all", containsMarker(cleaned, 0xE1))
+    }
+
+    @Test
+    fun strip_orientation_afterScanDropped() {
+        val prefix = "Exif\u0000\u0000".toByteArray(Charsets.ISO_8859_1)
+        val app1 = segment(0xE1, prefix + testTiff(false, orientationEntry(6, false)))
+
+        val cleaned = strip(buildMinimalJpeg(entropyData = byteArrayOf(0x00, 0x01) + app1))
+
+        assertFalse(containsMarker(cleaned, 0xE1))
+        assertJpegStructureValid(cleaned)
+    }
+
+    @Test
     fun strip_app13_removed() {
         val app13Payload = ByteArray(30) { 0xAB.toByte() }
         val app13 = segment(0xED, app13Payload)
@@ -161,6 +194,21 @@ class JpegStripperTest {
         val badApp1 = byteArrayOf(0xFF.toByte(), 0xE1.toByte(), 0x00, 0x01)
         val original = marker(0xD8) + badApp1 + marker(0xD9)
         strip(original)
+    }
+
+    @Test
+    fun strip_strayMarkers_dropped() {
+        // A stray SOI, RST and TEM before the scan.
+        val stray = marker(0xD8) + marker(0xD3) + marker(0x01)
+
+        assertArrayEquals(buildMinimalJpeg(), strip(buildMinimalJpeg(insertAfterSoi = stray)))
+    }
+
+    @Test
+    fun strip_rstInScan_kept() {
+        val original = buildMinimalJpeg(entropyData = byteArrayOf(0x00, 0xFF.toByte(), 0xD0.toByte(), 0x01))
+
+        assertArrayEquals(original, strip(original))
     }
 
     /**

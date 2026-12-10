@@ -142,6 +142,26 @@ class PngStripperTest {
     }
 
     @Test
+    fun strip_orientation_keptAlone() {
+        val exif = writeChunk("eXIf", testTiff(false, makeEntry(false), orientationEntry(8, false)))
+        val extra = writeChunk("eXIf", testTiff(false, orientationEntry(3, false)))
+
+        val cleaned = strip(buildMinimalPng(exif + extra))
+
+        assertArrayEquals(buildMinimalPng(writeChunk("eXIf", OrientationExif.tiff(8))), cleaned)
+    }
+
+    @Test
+    fun strip_orientation_exifHeaderSkipped() {
+        val prefix = "Exif\u0000\u0000".toByteArray(Charsets.ISO_8859_1)
+        val exif = writeChunk("eXIf", prefix + testTiff(true, orientationEntry(6, true)))
+
+        val cleaned = strip(buildMinimalPng(exif))
+
+        assertArrayEquals(buildMinimalPng(writeChunk("eXIf", OrientationExif.tiff(6))), cleaned)
+    }
+
+    @Test
     fun strip_text_removed() {
         val textData = "Title\u0000Test image".toByteArray(Charsets.US_ASCII)
         val textChunk = writeChunk("tEXt", textData)

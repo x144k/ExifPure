@@ -19,8 +19,15 @@ import java.io.OutputStream
  * - APP14 "Adobe" (colour transform needed to decode some CMYK/YCCK files)
  *
  * [StripMode.GPS_ONLY] also keeps APP1 "Exif" after [TiffGpsScrubber] wipes its
- * GPS IFD. XMP, IPTC, C2PA/JUMBF, MPF, comments and all other APPn segments are
- * dropped in both modes, because they can carry location or identity.
+ * GPS IFD. [StripMode.ALL] replaces the first APP1 "Exif" before the image data
+ * with a new one that holds only the orientation (see [OrientationExif]), so
+ * rotated photos still display upright. XMP, IPTC, C2PA/JUMBF, MPF, comments and
+ * all other APPn segments are dropped in both modes, because they can carry
+ * location or identity.
+ *
+ * Restart, TEM and stray SOI markers outside a scan are dropped. Decoders
+ * ignore them there, but ExifInterface reads a length after any marker, so
+ * keeping them could make it parse kept bytes as EXIF.
  *
  * After each scan the walker returns to marker parsing, so metadata segments
  * between progressive scans are filtered too. Bytes after EOI (MPF secondary
@@ -62,6 +69,8 @@ object JpegStripper {
         writer.write(0xFF)
         writer.write(SOI)
 
+        // Readers only look for EXIF before the first scan, so only one written there counts.
+        var orientationPending = mode == StripMode.ALL
         var marker = readMarker(reader)
         while (true) {
             when {
@@ -71,18 +80,22 @@ object JpegStripper {
                     writer.flush()
                     return
                 }
-                isStandalone(marker) -> {
-                    writer.write(0xFF)
-                    writer.write(marker)
-                    marker = readMarker(reader)
-                }
+                isStandalone(marker) -> marker = readMarker(reader)
                 marker == SOS -> {
+                    orientationPending = false
                     copySegment(reader, writer, marker)
                     marker = copyScanData(reader, writer)
                 }
                 marker in APP0..0xEF || marker == COM -> {
                     val payload = readPayload(reader)
-                    if (keepMetadata(marker, payload, mode)) writeSegment(writer, marker, payload)
+                    if (orientationPending && marker == APP1 && payload.startsWith(EXIF)) {
+                        orientationPending = false
+                        OrientationExif.read(payload, EXIF.size)?.let {
+                            writeSegment(writer, APP1, EXIF + OrientationExif.tiff(it))
+                        }
+                    } else if (keepMetadata(marker, payload, mode)) {
+                        writeSegment(writer, marker, payload)
+                    }
                     marker = readMarker(reader)
                 }
                 else -> {

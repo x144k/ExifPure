@@ -23,6 +23,9 @@ class GpsStripUnsafeException(message: String) : Exception(message)
  */
 class ExportVerificationException(message: String) : Exception(message)
 
+/** Thrown when a re-encode still runs out of memory after retrying at a smaller size. */
+class NotEnoughMemoryException(message: String = "Not enough memory to convert this image") : Exception(message)
+
 /** Thrown when the source image cannot be opened for reading. */
 class SourceUnreadableException(message: String = "Cannot read source image") : Exception(message)
 
@@ -40,6 +43,7 @@ object ExportErrors {
     const val UNREADABLE = "Unable to read this image"
     const val STORAGE = "Unable to save to device storage"
     const val CORRUPTED = "Unsupported or corrupted image"
+    const val NO_MEMORY = "Not enough memory to convert this image"
     const val ACCESS_DENIED = "Access denied by the sharing app"
     const val GENERIC = "Export failed"
 
@@ -49,6 +53,7 @@ object ExportErrors {
         is GpsStripUnsafeException -> GPS_UNSAFE
         is ExportVerificationException -> VERIFICATION
         is SourceUnreadableException -> UNREADABLE
+        is NotEnoughMemoryException -> NO_MEMORY
         is StorageWriteException -> STORAGE
         is SecurityException -> ACCESS_DENIED
         is IllegalArgumentException, is IllegalStateException, is EOFException -> CORRUPTED

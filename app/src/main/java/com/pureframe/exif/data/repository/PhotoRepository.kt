@@ -3,6 +3,7 @@ package com.pureframe.exif.data.repository
 import android.net.Uri
 import android.util.Log
 import com.pureframe.exif.data.local.DeleteResult
+import com.pureframe.exif.data.local.EncryptedPreferenceStorage
 import com.pureframe.exif.data.local.ExifDataSource
 import com.pureframe.exif.data.local.MediaStoreDataSource
 import com.pureframe.exif.data.local.MetadataStripper
@@ -147,8 +148,9 @@ class PhotoRepository(
 
     // Typed preference accessors so callers do not bypass the repository.
 
-    suspend fun getDefaultStripMode(): String = withContext(Dispatchers.IO) {
-        prefs.defaultStripMode
+    /** The saved default mode; anything other than the GPS value means "remove all". */
+    suspend fun getDefaultStripMode(): StripMode = withContext(Dispatchers.IO) {
+        if (prefs.defaultStripMode == EncryptedPreferenceStorage.STRIP_GPS) StripMode.GPS_ONLY else StripMode.ALL
     }
 
     suspend fun getHapticEnabled(): Boolean = withContext(Dispatchers.IO) {

@@ -26,8 +26,8 @@ A local-only, zero-permission-excess photo organizer for Android. Browse your ga
 | **Photo Detail View** | Full-screen preview with a complete EXIF metadata table, strip mode selection, one-tap export, and a post-export metadata comparison card. |
 | **EXIF Inspector** | View camera make/model, lens, exposure, ISO, focal length, GPS coordinates (decimal, with altitude), and orientation. On Android 10+, location is shown only after you allow location access; until then the inspector says it is hidden instead of implying there is none. |
 | **Lossless Metadata Stripper** | JPEG and PNG are rewritten segment-by-segment with zero re-compression. Other formats are re-encoded (see [What gets removed](#what-gets-removed)). |
-| **Strip Modes** | `All Metadata` keeps only colour information. `GPS Only` keeps camera EXIF and removes GPS plus the blocks that commonly repeat location (XMP, IPTC, maker notes). |
-| **Verified Exports** | Every clean copy is re-read with an independent parser before it is saved. If GPS, XMP, maker notes, or (in `All Metadata` mode) identifying EXIF remains, the export fails instead of reporting success. |
+| **Strip Modes** | `All Metadata` keeps only colour information and orientation. `GPS Only` keeps camera EXIF and removes GPS plus the blocks that commonly repeat location (XMP, IPTC, maker notes). |
+| **Verified Exports** | Every clean copy is re-read with an independent parser before it is saved. If GPS, XMP, maker notes, or (in `All Metadata` mode) any EXIF other than orientation remains, the export fails instead of reporting success. |
 | **Batch Export** | Select multiple photos and share clean copies in one action. |
 | **Share Intent Processing** | Share images from any app directly to EXIF Pure. Metadata is automatically stripped and a clean copy is saved. |
 | **Silent Share Mode** | Share a single image to EXIF Pure and have it processed instantly without opening the app UI. The system share chooser launches with the clean copy ready to send. |
@@ -45,6 +45,7 @@ EXIF Pure keeps only what a viewer needs to display the image correctly. Everyth
 |------|----------------|------------|
 | Pixels (JPEG, PNG) | Unchanged, no re-compression | Unchanged, no re-compression |
 | Colour profile (ICC), JFIF density, Adobe colour transform, PNG rendering chunks | Kept | Kept |
+| EXIF orientation (JPEG, PNG), so rotated photos display upright | Kept alone, in a new EXIF block | Kept |
 | EXIF camera info (make, model, lens, exposure, dates) | Removed | Kept |
 | EXIF text fields (description, user comment) and time zone offset | Removed | Kept |
 | EXIF GPS | Removed | Every GPS entry and value overwritten with zeros |
@@ -55,7 +56,7 @@ EXIF Pure keeps only what a viewer needs to display the image correctly. Everyth
 
 **Re-encoded formats.** HEIC, HEIF, AVIF and other formats that cannot be stripped losslessly are decoded and encoded again, which writes no metadata in either mode:
 
-- HEIC, HEIF, AVIF and unknown formats become JPEG at the quality set in Settings.
+- HEIC, HEIF, AVIF and unknown formats become JPEG at the quality set in Settings. JPEG cannot store transparency, so it is lost; transparent areas turn white for AVIF on Android 14 and later and for HEIC on Android 16 and later (older versions read HEIC as fully opaque).
 - GIF and BMP become PNG, so transparency is kept.
 - WebP stays WebP; lossless WebP stays lossless on Android 10+ (rare files with very large embedded metadata are saved lossy).
 - Images larger than 4096 px on a side are downscaled to fit, animations keep only their first frame, and HDR gain maps are dropped. The photo detail screen tells you when it re-encoded or resized a copy.
@@ -145,7 +146,7 @@ Some features in this roadmap were inspired by [Imagepipe](https://codeberg.org/
 - **Inspect Without Cleaning** - Open any image from a file manager or chat to check its metadata without saving anything.
 - **Share Without Keeping a Copy** - Share a clean copy without adding a duplicate to your gallery.
 - **Private Filenames** - Choose random names (the default), your original filename, or a simple counter. The app warns you when a filename would reveal when a photo was taken.
-- **Keep-List and Profiles** - Choose exactly which details to keep, such as orientation, date taken, or copyright, and save the choice as a profile like *Social Post* or *Archive*.
+- **Keep-List and Profiles** - Choose exactly which details to keep, such as date taken, camera model, or copyright, and save the choice as a profile like *Social Post* or *Archive*.
 - **Redact Before Sharing** - Crop, black out, or blur faces, addresses, screens, and license plates on the clean copy.
 - **Smaller Copies for Sharing** - Optionally shrink or convert clean copies for chat apps. Off by default, so exports stay lossless.
 - **Use Without Gallery Access** - Pick photos with Android's photo picker or the share sheet, without granting storage access.

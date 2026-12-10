@@ -169,7 +169,9 @@ class PhotoRepositoryTest {
         assertFalse(repo.getHapticEnabled())
 
         prefs.defaultStripMode = "gps"
-        assertEquals("gps", repo.getDefaultStripMode())
+        assertEquals(StripMode.GPS_ONLY, repo.getDefaultStripMode())
+        prefs.defaultStripMode = "unknown"
+        assertEquals(StripMode.ALL, repo.getDefaultStripMode())
     }
 
     @Test
