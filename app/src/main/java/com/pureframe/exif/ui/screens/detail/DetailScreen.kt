@@ -62,6 +62,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -94,22 +95,15 @@ import java.util.Locale
 /**
  * ViewModel for the photo detail screen.
  *
- * Orchestrates three primary flows:
- * 1. **Metadata inspection** — loads the photo and its EXIF data on entry.
- * 2. **Export & share** — creates a clean copy via [MetadataStripper], logs the export,
- *    and triggers the system share sheet with the new file URI.
- * 3. **Comparison** — after export, optionally loads the clean copy's EXIF and renders
- *    a side-by-side diff showing which fields were removed vs. preserved.
+ * Loads the photo and its EXIF data, exports a clean copy through the repository
+ * (which also writes the export history), and after each export reads the copy's
+ * EXIF back so the comparison card can show what was removed and what was kept.
  *
- * ## Result consumption pattern
- * [exportResult] and [exportedUri] are **single-shot events** modeled as StateFlow
- * (rather than SharedFlow or Channel) to survive configuration changes. The UI
- * consumes them via [consumeResult] / [consumeExportedUri] after handling,
- * preventing duplicate snackbars or duplicate share sheets on rotation.
- *
- * ## Strip mode
- * The user selects a mode via radio buttons in the UI. The default is pulled from
- * [PhotoRepository.getDefaultStripMode] on ViewModel creation.
+ * [exportResult] and [exported] are one-shot events held in StateFlow so they
+ * survive rotation; the screen clears them with [consumeResult] and
+ * [consumeExportedUri] once handled, so a snackbar or share sheet is not shown
+ * twice. The strip mode starts from the saved default
+ * ([PhotoRepository.getDefaultStripMode]) until the user picks one on screen.
  */
 class DetailViewModel(
     private val repository: PhotoRepository,
@@ -133,8 +127,8 @@ class DetailViewModel(
     private val exportGuard = AtomicBoolean(false)
 
     /**
-     * Human-readable result of the last export attempt.
-     * Non-null indicates a completed export; consumed by the UI via [consumeResult].
+     * Human-readable result of the last export attempt, success or failure;
+     * consumed by the UI via [consumeResult].
      */
     private val _exportResult = MutableStateFlow<String?>(null)
     val exportResult: StateFlow<String?> = _exportResult.asStateFlow()
@@ -147,8 +141,9 @@ class DetailViewModel(
     val exported: StateFlow<ExportResult?> = _exported.asStateFlow()
 
     /**
-     * EXIF metadata of the exported clean copy, loaded for the comparison feature.
-     * Null until the user exports and the comparison card is expanded.
+     * EXIF metadata of the exported clean copy, read right after each successful
+     * export for the comparison card. Null before that, after a failed export, or
+     * once the card is dismissed.
      */
     private val _exportedExif = MutableStateFlow<ExifMetadata?>(null)
     val exportedExif: StateFlow<ExifMetadata?> = _exportedExif.asStateFlow()
@@ -177,11 +172,18 @@ class DetailViewModel(
     init {
         load()
         viewModelScope.launch(Dispatchers.IO) {
-            favoriteMutex.withLock {
-                _isFavorite.value = repository.isFavorite(photoId)
+            try {
+                favoriteMutex.withLock {
+                    _isFavorite.value = repository.isFavorite(photoId)
+                }
+                _hapticEnabled = repository.getHapticEnabled()
+                _defaultStripMode.value = repository.getDefaultStripMode()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Log.w(TAG, "Failed to read preferences: ${e.javaClass.simpleName}")
+                // The mode card waits for a default; All Metadata is the safe one.
+                if (_defaultStripMode.value == null) _defaultStripMode.value = StripMode.ALL
             }
-            _defaultStripMode.value = repository.getDefaultStripMode()
-            _hapticEnabled = repository.getHapticEnabled()
         }
     }
 
@@ -189,7 +191,7 @@ class DetailViewModel(
      * Loads the photo and its EXIF metadata.
      *
      * Called once in [init]. If the photo was deleted between gallery navigation
-     * and detail opening, [_photo] will remain null and the UI shows empty state.
+     * and detail opening, [_photo] stays null and [notFound] turns true.
      */
     private fun load() {
         viewModelScope.launch {
@@ -244,9 +246,9 @@ class DetailViewModel(
      *
      * The flow is:
      * 1. Set [_isExporting] true (blocks FAB, shows progress).
-     * 2. Call [MetadataStripper.createCleanCopy] with the chosen [mode].
-     * 3. On success: log the export, set [_exportedUri] (triggers share sheet),
-     *    and load the clean copy's EXIF into [_exportedExif] for comparison.
+     * 2. Call [PhotoRepository.exportClean] with the chosen [mode]; it also logs the export.
+     * 3. On success: set [_exported] (triggers the share sheet) and load the clean
+     *    copy's EXIF into [_exportedExif] for comparison.
      * 4. On failure: set [_exportResult] to the error message and clear the
      *    previous comparison.
      * 5. Set [_isExporting] false.
@@ -327,9 +329,9 @@ fun DetailScreen(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    val repository = remember {
-        (context.applicationContext as ExifPureApplication).container.repository
-    }
+    val container = remember { (context.applicationContext as ExifPureApplication).container }
+    val repository = container.repository
+    val systemDialogs = container.systemDialogs
     val viewModel: DetailViewModel = viewModel(
         key = photoId.toString(),
         factory = object : ViewModelProvider.Factory {
@@ -395,6 +397,7 @@ fun DetailScreen(
             }
             val launched = try {
                 context.startActivity(Intent.createChooser(intent, "Share clean copy"))
+                systemDialogs.opening()
                 true
             } catch (e: Exception) {
                 false
@@ -406,7 +409,13 @@ fun DetailScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(photo?.displayName ?: "Photo Details") },
+                title = {
+                    Text(
+                        photo?.displayName ?: "Photo Details",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -416,45 +425,52 @@ fun DetailScreen(
                     }
                 },
                 actions = {
-                    IconButton(
-                        onClick = {
-                            if (viewModel.hapticEnabled) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    // Nothing to favorite or export until the photo has loaded.
+                    if (photo != null) {
+                        IconButton(
+                            onClick = {
+                                if (viewModel.hapticEnabled) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                }
+                                viewModel.toggleFavorite()
                             }
-                            viewModel.toggleFavorite()
+                        ) {
+                            Icon(
+                                imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                contentDescription = if (isFavorite) "Unfavorite" else "Favorite",
+                                tint = if (isFavorite) androidx.compose.ui.graphics.Color.Red
+                                else MaterialTheme.colorScheme.onSurface
+                            )
                         }
-                    ) {
-                        Icon(
-                            imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            contentDescription = if (isFavorite) "Unfavorite" else "Favorite",
-                            tint = if (isFavorite) androidx.compose.ui.graphics.Color.Red
-                            else MaterialTheme.colorScheme.onSurface
-                        )
                     }
                 }
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = {
-                    if (viewModel.hapticEnabled) {
-                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                    }
-                    viewModel.exportClean(selectedStripMode)
-                },
-                icon = {
-                    if (isExporting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Icon(Icons.Filled.Share, contentDescription = null)
-                    }
-                },
-                text = { Text(if (isExporting) "Exporting..." else "Export Clean") },
-                expanded = true
-            )
+            // Export waits for the saved strip mode as well, so it never runs with a
+            // mode the screen is not showing.
+            if (photo != null && (chosenStripMode != null || defaultStripMode != null)) {
+                ExtendedFloatingActionButton(
+                    onClick = {
+                        if (viewModel.hapticEnabled) {
+                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        }
+                        viewModel.exportClean(selectedStripMode)
+                    },
+                    icon = {
+                        if (isExporting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(Icons.Filled.Share, contentDescription = null)
+                        }
+                    },
+                    text = { Text(if (isExporting) "Exporting..." else "Export Clean") },
+                    expanded = true
+                )
+            }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { padding ->
@@ -530,17 +546,21 @@ fun DetailScreen(
                     onAllowLocation = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                             mediaLocationLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
+                            systemDialogs.opening()
                         }
                     }
                 )
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // Strip mode selection
-                StripModeCard(
-                    selected = selectedStripMode,
-                    onSelect = { chosenStripMode = it }
-                )
+                // Shown once the saved default is known, so the radio does not
+                // jump from All Metadata to the user's default as it loads.
+                if (chosenStripMode != null || defaultStripMode != null) {
+                    StripModeCard(
+                        selected = selectedStripMode,
+                        onSelect = { chosenStripMode = it }
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(16.dp))
 

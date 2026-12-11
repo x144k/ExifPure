@@ -1,7 +1,11 @@
 package com.pureframe.exif.ui.screens.settings
 
+import android.app.Activity
+import android.app.KeyguardManager
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.layout.Column
@@ -40,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
@@ -72,7 +77,7 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.settings_title)) },
+                title = { Text(stringResource(R.string.settings_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -193,7 +198,8 @@ fun SettingsScreen(
                     Spacer(Modifier.height(8.dp))
                     Button(
                         onClick = {
-                            val trimmed = outputDir.trim()
+                            // An empty name goes back to the default folder.
+                            val trimmed = outputDir.trim().ifEmpty { MetadataStripperImpl.sanitizeOutputDir("") }
                             // Reject names that export would silently replace with the default.
                             val valid = MetadataStripperImpl.sanitizeOutputDir(trimmed) == trimmed
                             if (valid) {
@@ -289,10 +295,59 @@ fun SettingsScreen(
 private fun LockSettings() {
     val context = LocalContext.current
     val resources = LocalResources.current
-    val prefs = remember { (context.applicationContext as ExifPureApplication).container.prefs }
+    val container = remember { (context.applicationContext as ExifPureApplication).container }
+    val prefs = container.prefs
 
     var lockEnabled by remember { mutableStateOf(prefs.appLockEnabled) }
     var showAuthError by remember { mutableStateOf<String?>(null) }
+    // True while a prompt or the screen lock check is open, so a second tap on
+    // the switch cannot stack another one on top.
+    var authInFlight by remember { mutableStateOf(false) }
+
+    fun turnOff() {
+        prefs.appLockEnabled = false
+        lockEnabled = false
+        showAuthError = null
+    }
+
+    // Without a strong biometric, turning the lock off goes through the device
+    // screen lock instead, like Disable Lock on the lock screen.
+    val credentialLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        authInFlight = false
+        if (result.resultCode == Activity.RESULT_OK) {
+            turnOff()
+        } else {
+            showAuthError = resources.getString(R.string.lock_auth_failed)
+        }
+    }
+
+    fun turnOffWithScreenLock() {
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        if (keyguard == null || !keyguard.isDeviceSecure) {
+            // No screen lock is set, so there is nothing to check the user against.
+            turnOff()
+            return
+        }
+        @Suppress("DEPRECATION") // BiometricPrompt cannot offer credential-only auth on all supported APIs.
+        val intent = keyguard.createConfirmDeviceCredentialIntent(
+            resources.getString(R.string.lock_disable),
+            resources.getString(R.string.lock_disable_confirm)
+        )
+        if (intent == null) {
+            showAuthError = resources.getString(R.string.lock_screen_lock_unavailable)
+            return
+        }
+        try {
+            authInFlight = true
+            credentialLauncher.launch(intent)
+            container.systemDialogs.opening()
+        } catch (_: RuntimeException) {
+            authInFlight = false
+            showAuthError = resources.getString(R.string.lock_screen_lock_unavailable)
+        }
+    }
 
     val canAuthStrong = remember {
         if (Build.VERSION.SDK_INT >= 29) {
@@ -307,15 +362,22 @@ private fun LockSettings() {
             onResult(false)
             return
         }
+        // A prompt started now would never call back, leaving the switch blocked.
+        if (activity.isFinishing || activity.supportFragmentManager.isStateSaved) {
+            onResult(false)
+            return
+        }
         val executor = ContextCompat.getMainExecutor(context)
         val prompt = BiometricPrompt(
             activity,
             executor,
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    authInFlight = false
                     onResult(true)
                 }
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    authInFlight = false
                     onResult(false)
                 }
                 override fun onAuthenticationFailed() {
@@ -324,13 +386,21 @@ private fun LockSettings() {
                 }
             }
         )
-        prompt.authenticate(
-            BiometricPrompt.PromptInfo.Builder()
-                .setTitle(resources.getString(R.string.lock_title))
-                .setSubtitle(resources.getString(R.string.lock_verify_to_change))
-                .setNegativeButtonText(resources.getString(R.string.lock_cancel))
-                .build()
-        )
+        authInFlight = true
+        try {
+            prompt.authenticate(
+                BiometricPrompt.PromptInfo.Builder()
+                    .setTitle(resources.getString(R.string.lock_title))
+                    .setSubtitle(resources.getString(R.string.lock_verify_to_change))
+                    .setNegativeButtonText(resources.getString(R.string.lock_cancel))
+                    .build()
+            )
+        } catch (_: RuntimeException) {
+            // The prompt could not be built or added; leave the setting as it is
+            // and let the switch work again.
+            authInFlight = false
+            onResult(false)
+        }
     }
 
     Column {
@@ -348,10 +418,9 @@ private fun LockSettings() {
                 checked = lockEnabled,
                 enabled = canAuthStrong || lockEnabled,
                 onCheckedChange = { checked ->
+                    if (authInFlight) return@Switch
                     if (!canAuthStrong && !checked) {
-                        prefs.appLockEnabled = false
-                        lockEnabled = false
-                        showAuthError = null
+                        turnOffWithScreenLock()
                     } else {
                         requestAuthBeforeToggle(checked) { success ->
                             if (success) {

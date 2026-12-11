@@ -33,6 +33,8 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,7 +66,9 @@ fun AppLockScreen(
     val resources = LocalResources.current
     val prefs = remember { (context.applicationContext as ExifPureApplication).container.prefs }
 
-    var status by remember { mutableStateOf<LockStatus>(LockStatus.Checking) }
+    // Saved so a recreated activity (theme, language or font change; rotation is
+    // handled without one) keeps showing the same message instead of starting over.
+    var status by rememberSaveable(stateSaver = LockStatusSaver) { mutableStateOf<LockStatus>(LockStatus.Checking) }
 
     // Turning the lock off without biometrics must still prove the user owns the
     // device, so it goes through the device screen lock (PIN, pattern, password).
@@ -91,13 +95,13 @@ fun AppLockScreen(
             resources.getString(R.string.lock_disable_confirm)
         )
         if (intent == null) {
-            status = LockStatus.Error(resources.getString(R.string.lock_unavailable))
+            status = LockStatus.Error(resources.getString(R.string.lock_screen_lock_unavailable))
             return
         }
         try {
             credentialLauncher.launch(intent)
         } catch (_: RuntimeException) {
-            status = LockStatus.Error(resources.getString(R.string.lock_unavailable))
+            status = LockStatus.Error(resources.getString(R.string.lock_screen_lock_unavailable))
         }
     }
 
@@ -235,7 +239,10 @@ fun AppLockScreen(
     }
 
     LaunchedEffect(Unit) {
-        launchPrompt()
+        // After a recreation the old prompt was cancelled with the old screen, so
+        // show it again; a message the user was already looking at stays put.
+        if (status == LockStatus.Authenticating) status = LockStatus.Checking
+        if (status == LockStatus.Checking) launchPrompt()
     }
 
     val onPrimary = MaterialTheme.colorScheme.onPrimary
@@ -424,3 +431,28 @@ private sealed class LockStatus {
     object LockedOut : LockStatus()
     data class Error(val message: String) : LockStatus()
 }
+
+private val LockStatusSaver = Saver<LockStatus, String>(
+    save = { status ->
+        when (status) {
+            is LockStatus.Error -> "error:" + status.message
+            LockStatus.Authenticating -> "authenticating"
+            LockStatus.NoHardware -> "no_hardware"
+            LockStatus.NotEnrolled -> "not_enrolled"
+            LockStatus.Cancelled -> "cancelled"
+            LockStatus.LockedOut -> "locked_out"
+            LockStatus.Checking, LockStatus.Success -> "checking"
+        }
+    },
+    restore = { saved ->
+        when {
+            saved.startsWith("error:") -> LockStatus.Error(saved.removePrefix("error:"))
+            saved == "authenticating" -> LockStatus.Authenticating
+            saved == "no_hardware" -> LockStatus.NoHardware
+            saved == "not_enrolled" -> LockStatus.NotEnrolled
+            saved == "cancelled" -> LockStatus.Cancelled
+            saved == "locked_out" -> LockStatus.LockedOut
+            else -> LockStatus.Checking
+        }
+    }
+)

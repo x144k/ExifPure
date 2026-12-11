@@ -166,6 +166,13 @@ private const val UNKNOWN_BUCKET_ID = "unknown"
 
 private const val TAG = "GalleryViewModel"
 
+// Saved-state keys for what the user was looking at, restored after process death.
+private const val KEY_ALBUM = "openAlbumId"
+private const val KEY_QUERY = "searchQuery"
+private const val KEY_FAVORITES_ONLY = "showFavoritesOnly"
+private const val KEY_WITH_EXIF = "filterWithExif"
+private const val KEY_HAS_GPS = "filterHasGps"
+
 class GalleryViewModel(
     private val repository: PhotoRepository,
     private val savedStateHandle: SavedStateHandle
@@ -187,6 +194,9 @@ class GalleryViewModel(
 
     private val _currentAlbum = MutableStateFlow<Album?>(null)
     val currentAlbum: StateFlow<Album?> = _currentAlbum.asStateFlow()
+
+    // Album that was open before process death; reopened once the album list is rebuilt.
+    private var albumToRestore: String? = savedStateHandle[KEY_ALBUM]
 
     // Selection mode. Restored from encrypted preferences so it survives both
     // system process death and user-initiated app kills (e.g. swipe from recents).
@@ -219,16 +229,16 @@ class GalleryViewModel(
     val isScanningExif: StateFlow<Boolean> = _isScanningExif.asStateFlow()
 
     // Filter state
-    private val _showFavoritesOnly = MutableStateFlow(false)
+    private val _showFavoritesOnly = MutableStateFlow(savedStateHandle[KEY_FAVORITES_ONLY] ?: false)
     val showFavoritesOnly: StateFlow<Boolean> = _showFavoritesOnly.asStateFlow()
 
-    private val _filterWithExif = MutableStateFlow(false)
+    private val _filterWithExif = MutableStateFlow(savedStateHandle[KEY_WITH_EXIF] ?: false)
     val filterWithExif: StateFlow<Boolean> = _filterWithExif.asStateFlow()
 
-    private val _filterHasGps = MutableStateFlow(false)
+    private val _filterHasGps = MutableStateFlow(savedStateHandle[KEY_HAS_GPS] ?: false)
     val filterHasGps: StateFlow<Boolean> = _filterHasGps.asStateFlow()
 
-    private val _searchQuery = MutableStateFlow("")
+    private val _searchQuery = MutableStateFlow(savedStateHandle[KEY_QUERY] ?: "")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
     private val _showDeleteConfirm = MutableStateFlow(false)
@@ -316,6 +326,17 @@ class GalleryViewModel(
     private val activeExifScans = java.util.concurrent.atomic.AtomicInteger(0)
 
     init {
+        // Mirror the open album, search and filters into saved state so they come
+        // back when the system kills the app in the background. Restored filters
+        // get their EXIF scan from refresh().
+        _currentAlbum
+            .onEach { savedStateHandle[KEY_ALBUM] = it?.bucketId ?: albumToRestore }
+            .launchIn(viewModelScope)
+        _searchQuery.onEach { savedStateHandle[KEY_QUERY] = it }.launchIn(viewModelScope)
+        _showFavoritesOnly.onEach { savedStateHandle[KEY_FAVORITES_ONLY] = it }.launchIn(viewModelScope)
+        _filterWithExif.onEach { savedStateHandle[KEY_WITH_EXIF] = it }.launchIn(viewModelScope)
+        _filterHasGps.onEach { savedStateHandle[KEY_HAS_GPS] = it }.launchIn(viewModelScope)
+
         refresh()
         viewModelScope.launch(Dispatchers.IO) {
             loadPreference(
@@ -366,6 +387,11 @@ class GalleryViewModel(
                 val list = repository.getPhotos()
                 _photos.value = list
                 _albums.value = buildAlbums(list)
+                albumToRestore?.let { id ->
+                    albumToRestore = null
+                    _currentAlbum.value = _albums.value.firstOrNull { it.bucketId == id }
+                    savedStateHandle[KEY_ALBUM] = _currentAlbum.value?.bucketId
+                }
 
                 val currentIds = list.map { it.id }.toSet()
 
@@ -430,7 +456,9 @@ class GalleryViewModel(
             try {
                 withContext(Dispatchers.IO) { repository.setGalleryViewMode(newMode) }
                 _galleryViewMode.value = newMode
+                albumToRestore = null
                 _currentAlbum.value = null
+                savedStateHandle[KEY_ALBUM] = null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -441,6 +469,7 @@ class GalleryViewModel(
 
     /** Opens the given album in detail view and clears transient filters. */
     fun openAlbum(album: Album) {
+        albumToRestore = null
         _currentAlbum.value = album
         clearSearch()
         _showFavoritesOnly.value = false
@@ -450,6 +479,7 @@ class GalleryViewModel(
 
     /** Closes the current album detail and returns to the top-level grid. */
     fun closeAlbum() {
+        albumToRestore = null
         _currentAlbum.value = null
     }
 
@@ -806,6 +836,7 @@ fun GalleryScreen(
     onSettingsClick: () -> Unit
 ) {
     val context = LocalContext.current
+    val systemDialogs = remember { (context.applicationContext as ExifPureApplication).container.systemDialogs }
     val viewModel: GalleryViewModel = viewModel(
         factory = remember {
             object : ViewModelProvider.Factory {
@@ -962,6 +993,7 @@ fun GalleryScreen(
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 context.startActivity(chooser)
+                systemDialogs.opening()
             } catch (_: ActivityNotFoundException) {
                 // No app can handle the share intent.
             } catch (_: Exception) {
@@ -977,6 +1009,7 @@ fun GalleryScreen(
             intentSenderLauncher.launch(
                 IntentSenderRequest.Builder(pending.intentSender).build()
             )
+            systemDialogs.opening()
             viewModel.consumeDeleteConsentIntent()
         }
     }
@@ -1002,6 +1035,17 @@ fun GalleryScreen(
                     onDeleteClick = { viewModel.setShowDeleteConfirm(true) },
                     onShareClick = { mode -> viewModel.batchExportAndShare(mode) }
                 )
+                // Search opened from an album searches inside it, so its bar comes first.
+                isSearchActive -> SearchTopAppBar(
+                    query = searchQuery,
+                    onQueryChange = { viewModel.onSearchQueryChange(it) },
+                    onClearQuery = { viewModel.clearSearch() },
+                    onClose = {
+                        isSearchActive = false
+                        viewModel.clearSearch()
+                        focusManager.clearFocus()
+                    }
+                )
                 currentAlbum != null -> AlbumTopAppBar(
                     album = currentAlbum!!,
                     photoCount = photoCount,
@@ -1013,16 +1057,6 @@ fun GalleryScreen(
                     sortMenuExpanded = sortMenuExpanded,
                     onSortMenuExpand = { sortMenuExpanded = true },
                     onRefresh = { viewModel.refresh() }
-                )
-                isSearchActive -> SearchTopAppBar(
-                    query = searchQuery,
-                    onQueryChange = { viewModel.onSearchQueryChange(it) },
-                    onClearQuery = { viewModel.clearSearch() },
-                    onClose = {
-                        isSearchActive = false
-                        viewModel.clearSearch()
-                        focusManager.clearFocus()
-                    }
                 )
                 else -> GalleryTopAppBar(
                     isAlbumsHome = isAlbumsHome,
@@ -1045,7 +1079,10 @@ fun GalleryScreen(
     ) { padding ->
         if (!hasPermission) {
             Box(modifier = Modifier.padding(padding)) {
-                PermissionPrompt(onRequest = { permissionLauncher.launch(requiredPerms) })
+                PermissionPrompt(onRequest = {
+                    permissionLauncher.launch(requiredPerms)
+                    systemDialogs.opening()
+                })
             }
         } else {
             PullToRefreshBox(
@@ -1070,7 +1107,11 @@ fun GalleryScreen(
                     isAlbumsHome -> AlbumGrid(
                         albums = albums,
                         isLoading = isLoading,
-                        onAlbumClick = { viewModel.openAlbum(it) }
+                        onAlbumClick = {
+                            // openAlbum clears the query; close the bar too so the album's own bar shows.
+                            isSearchActive = false
+                            viewModel.openAlbum(it)
+                        }
                     )
                     else -> PhotoGrid(
                         displayedPhotos = displayedPhotos,
@@ -1095,6 +1136,7 @@ fun GalleryScreen(
                                 !ExifDataSourceImpl.hasMediaLocationPermission(context)
                             ) {
                                 mediaLocationLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
+                                systemDialogs.opening()
                             }
                             viewModel.toggleFilterHasGps()
                         }
@@ -1138,16 +1180,18 @@ private fun GalleryTopAppBar(
     TopAppBar(
         title = {
             Column {
-                Text(if (isAlbumsHome) "Albums" else "EXIF Pure")
+                Text(if (isAlbumsHome) "Albums" else "EXIF Pure", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (!isAlbumsHome && totalCount > 0) {
                     Text(
                         "$photoCount / $totalCount photo${if (totalCount != 1) "s" else ""}",
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1
                     )
                 } else if (isAlbumsHome) {
                     Text(
                         "$albumCount album${if (albumCount != 1) "s" else ""}",
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1
                     )
                 }
             }
@@ -1198,10 +1242,11 @@ private fun AlbumTopAppBar(
     TopAppBar(
         title = {
             Column {
-                Text(album.bucketDisplayName ?: "Unknown Album")
+                Text(album.bucketDisplayName ?: "Unknown Album", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     "$photoCount photo${if (photoCount != 1) "s" else ""}",
-                    style = MaterialTheme.typography.bodySmall
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1
                 )
             }
         },
@@ -1290,7 +1335,7 @@ private fun SelectionTopAppBar(
     onShareClick: (StripMode) -> Unit
 ) {
     TopAppBar(
-        title = { Text("$selectedCount selected") },
+        title = { Text("$selectedCount selected", maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = {
             IconButton(onClick = onClearSelection) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Clear")

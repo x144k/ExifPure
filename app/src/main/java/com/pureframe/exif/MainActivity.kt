@@ -73,8 +73,9 @@ class MainActivity : FragmentActivity() {
 
                     val lifecycleOwner = LocalLifecycleOwner.current
                     // Lock on resume only if the app was genuinely backgrounded.
-                    // ON_PAUSE is used instead of ON_STOP because ON_STOP may be
-                    // delayed or skipped on older Android versions and in multi-window.
+                    // ON_PAUSE starts the clock because ON_STOP can arrive late, and is not
+                    // sent while the activity stays visible (multi-window). ON_STOP only
+                    // cancels the system-dialog excuse below.
                     DisposableEffect(lifecycleOwner) {
                         val observer = LifecycleEventObserver { _, event ->
                             when (event) {
@@ -87,13 +88,23 @@ class MainActivity : FragmentActivity() {
                                         lastPauseTime = System.currentTimeMillis()
                                     }
                                 }
+                                Lifecycle.Event.ON_STOP -> {
+                                    // Hidden, not just covered by a dialog: a dialog opened
+                                    // before this no longer excuses the pause. The mark lives
+                                    // in the container, so this holds even if the activity is
+                                    // recreated (theme or language change) while away.
+                                    if (!activity.isChangingConfigurations) container.systemDialogs.clear()
+                                }
                                 Lifecycle.Event.ON_RESUME -> {
                                     // Only lock if the app was genuinely backgrounded for
-                                    // more than a brief moment. System dialogs (e.g. MediaStore
-                                    // deletion consent) cause ON_PAUSE/ON_RESUME cycles that
-                                    // should not trigger re-authentication.
+                                    // more than a brief moment. Closing a share sheet, permission
+                                    // or delete prompt the app opened itself does not lock, however
+                                    // long it stayed open, as long as the app was never hidden.
                                     val goneFor = System.currentTimeMillis() - lastPauseTime
-                                    if (wasBackgrounded && lastPauseTime >= 0 && container.prefs.appLockEnabled && goneFor > 2000) {
+                                    val ownDialog = container.systemDialogs.consume(lastPauseTime)
+                                    if (wasBackgrounded && lastPauseTime >= 0 && container.prefs.appLockEnabled &&
+                                        goneFor > 2000 && !ownDialog
+                                    ) {
                                         isLocked = true
                                     }
                                     // Always reset so a later resume without backgrounding

@@ -33,9 +33,8 @@ import kotlinx.coroutines.launch
 
 class ShareActivity : androidx.fragment.app.FragmentActivity() {
 
-    // Same background detection pattern as MainActivity:
-    // ON_PAUSE is more reliable than ON_STOP for detecting genuine backgrounding
-    // on API < 28 and during split-screen transitions.
+    // Same background detection pattern as MainActivity: ON_PAUSE starts the
+    // clock, because ON_STOP can arrive late or not at all while still visible.
     private var wasBackgrounded = false
     private var lastPauseTime = 0L
     // Prevents silent-path chooser/Toast from re-firing on every config change.
@@ -187,15 +186,21 @@ class ShareActivity : androidx.fragment.app.FragmentActivity() {
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
                         Lifecycle.Event.ON_PAUSE -> {
-                            val activity = lifecycleOwner as? android.app.Activity
-                            if (activity?.isChangingConfigurations != true) {
+                            if (!this@ShareActivity.isChangingConfigurations) {
                                 wasBackgrounded = true
                                 lastPauseTime = System.currentTimeMillis()
                             }
                         }
+                        Lifecycle.Event.ON_STOP -> {
+                            // Same rule as MainActivity: once hidden, the chooser no longer excuses the pause.
+                            if (!this@ShareActivity.isChangingConfigurations) container.systemDialogs.clear()
+                        }
                         Lifecycle.Event.ON_RESUME -> {
                             val goneFor = System.currentTimeMillis() - lastPauseTime
-                            if (wasBackgrounded && lastPauseTime >= 0 && container.prefs.appLockEnabled && goneFor > 2000) {
+                            val ownDialog = container.systemDialogs.consume(lastPauseTime)
+                            if (wasBackgrounded && lastPauseTime >= 0 && container.prefs.appLockEnabled &&
+                                goneFor > 2000 && !ownDialog
+                            ) {
                                 isLocked = true
                             }
                             wasBackgrounded = false
