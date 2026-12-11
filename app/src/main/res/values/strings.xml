@@ -26,6 +26,7 @@
     <string name="lock_disable_confirm">Confirm your screen lock to turn off the app lock</string>
     <string name="lock_none_enrolled">No biometrics enrolled. Set up fingerprint or face unlock in device settings.</string>
     <string name="lock_unavailable">Biometric sensor is temporarily unavailable</string>
+    <string name="lock_screen_lock_unavailable">Your screen lock could not be opened. Try again.</string>
     <string name="lock_authenticating">Authenticating</string>
 
     <!-- Settings -->
@@ -57,7 +58,7 @@
     <string name="settings_silent_share_desc">Process single shared images instantly without showing the app</string>
     <string name="settings_export_output">Export Output</string>
     <string name="settings_save_location">Save Location</string>
-    <string name="settings_save_location_desc">Clean copies are saved inside Pictures/ on your device</string>
+    <string name="settings_save_location_desc">Clean copies are saved inside Pictures/ on your device. Save an empty name to go back to EXIFPure/Clean.</string>
     <string name="settings_subdir_name">Subdirectory name</string>
     <string name="save">Save</string>
     <string name="settings_save_location_confirmed">Save location saved</string>
@@ -75,6 +76,8 @@
     <string name="about_tagline">Privacy-first local photo organizer</string>
     <string name="about_privacy">No accounts. No ads. No tracking. All data stays on your device.</string>
     <string name="viewer_title">Viewer</string>
+    <string name="viewer_not_found">This photo is no longer available</string>
+    <string name="viewer_load_failed">This image could not be shown</string>
 
     <!-- History -->
     <string name="history_title">Export History</string>

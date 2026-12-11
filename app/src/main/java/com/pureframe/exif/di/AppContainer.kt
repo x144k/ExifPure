@@ -8,6 +8,7 @@ import com.pureframe.exif.data.local.ExifDataSourceImpl
 import com.pureframe.exif.data.local.MediaStoreDataSourceImpl
 import com.pureframe.exif.data.local.MetadataStripperImpl
 import com.pureframe.exif.data.repository.PhotoRepository
+import com.pureframe.exif.ui.screens.lock.SystemDialogGrace
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,6 +27,9 @@ class AppContainer(context: Context) {
     val repository by lazy {
         PhotoRepository(mediaStore, exif, stripper, prefs)
     }
+
+    /** Lets the app lock skip system dialogs the app opened itself. */
+    val systemDialogs = SystemDialogGrace()
 
     // Start with the system default so the first frame is never blocked waiting
     // for EncryptedSharedPreferences keystore initialization.

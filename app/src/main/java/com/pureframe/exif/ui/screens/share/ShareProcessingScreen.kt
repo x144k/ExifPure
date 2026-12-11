@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.pureframe.exif.ExifPureApplication
 
 
 @Composable
@@ -115,6 +116,7 @@ fun ShareProcessingScreen(
                                 }
                                 try {
                                     context.startActivity(chooser)
+                                    (context.applicationContext as ExifPureApplication).container.systemDialogs.opening()
                                 } catch (_: android.content.ActivityNotFoundException) {
                                     shareError = "No app available to share"
                                 } catch (e: Exception) {
