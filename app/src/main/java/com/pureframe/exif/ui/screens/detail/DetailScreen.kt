@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import android.Manifest
 import android.os.Build
 import android.content.Intent
+import android.text.format.DateFormat
 import android.text.format.Formatter
 import android.util.Log
 import android.view.HapticFeedbackConstants
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -52,6 +54,7 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,7 +63,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,13 +79,17 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.pureframe.exif.ExifPureApplication
+import com.pureframe.exif.R
 import com.pureframe.exif.data.local.ExportErrors
+import com.pureframe.exif.data.local.ExportOrigin
 import com.pureframe.exif.data.local.ExportResult
 import com.pureframe.exif.data.local.stripper.FallbackStripper
 import com.pureframe.exif.data.model.ExifMetadata
 import com.pureframe.exif.data.model.Photo
 import com.pureframe.exif.data.model.StripMode
 import com.pureframe.exif.data.repository.PhotoRepository
+import com.pureframe.exif.ui.UiText
+import com.pureframe.exif.ui.asString
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -88,7 +100,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
-import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
@@ -130,8 +141,8 @@ class DetailViewModel(
      * Human-readable result of the last export attempt, success or failure;
      * consumed by the UI via [consumeResult].
      */
-    private val _exportResult = MutableStateFlow<String?>(null)
-    val exportResult: StateFlow<String?> = _exportResult.asStateFlow()
+    private val _exportResult = MutableStateFlow<UiText?>(null)
+    val exportResult: StateFlow<UiText?> = _exportResult.asStateFlow()
 
     /**
      * The successfully exported clean copy.
@@ -268,7 +279,7 @@ class DetailViewModel(
                 } else {
                     val ex = result.exceptionOrNull()
                     ex?.let { Log.w(TAG, "Export failed: ${it.javaClass.simpleName}") }
-                    ExportErrors.userMessage(ex)
+                    UiText.Res(ExportErrors.userMessage(ex, mode, ExportOrigin.PHOTO))
                 }
                 _exported.value = exported
                 // A failed export must not leave the previous comparison on screen. It is
@@ -298,17 +309,17 @@ class DetailViewModel(
     fun consumeExportedUri() { _exported.value = null }
 
     /** Tells the user when the copy was re-encoded or resized rather than stripped losslessly. */
-    private fun successMessage(exported: ExportResult): String {
-        if (!exported.reencoded) return "Clean copy saved"
+    private fun successMessage(exported: ExportResult): UiText {
+        if (!exported.reencoded) return UiText.Res(R.string.export_saved)
         val format = when (exported.mimeType) {
             "image/png" -> "PNG"
             "image/webp" -> "WebP"
             else -> "JPEG"
         }
         return if (exported.downscaled) {
-            "Clean copy saved (re-encoded as $format and resized to fit ${FallbackStripper.MAX_BITMAP_DIMENSION} px)"
+            UiText.Res(R.string.export_saved_resized, listOf(format, FallbackStripper.MAX_BITMAP_DIMENSION))
         } else {
-            "Clean copy saved (re-encoded as $format)"
+            UiText.Res(R.string.export_saved_reencoded, listOf(format))
         }
     }
 
@@ -350,11 +361,22 @@ fun DetailScreen(
     val exportedExif by viewModel.exportedExif.collectAsStateWithLifecycle()
     val isFavorite by viewModel.isFavorite.collectAsStateWithLifecycle()
 
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scrollState = rememberScrollState()
+    val resources = LocalResources.current
+    val scope = rememberCoroutineScope()
+
     // Location access is requested only when the user taps "Allow" in the GPS row.
     val mediaLocationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) viewModel.reloadExif()
+        if (granted) {
+            viewModel.reloadExif()
+        } else {
+            // Android stops showing the dialog after repeated refusals, so say
+            // why nothing changed.
+            scope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.location_denied)) }
+        }
     }
 
     val defaultStripMode by viewModel.defaultStripMode.collectAsStateWithLifecycle()
@@ -362,8 +384,6 @@ fun DetailScreen(
     // The user's explicit choice on this screen wins; until then, follow the saved default.
     var chosenStripMode by rememberSaveable { mutableStateOf<StripMode?>(null) }
     val selectedStripMode = chosenStripMode ?: defaultStripMode ?: StripMode.ALL
-    val snackbarHostState = remember { SnackbarHostState() }
-    val scrollState = rememberScrollState()
 
     // Show snackbar when an export result is available.
     // Show before consuming: if the effect is cancelled after the snackbar is
@@ -371,7 +391,7 @@ fun DetailScreen(
     // duplicate-on-rotation risk is acceptable compared to permanent loss.
     LaunchedEffect(exportResult) {
         exportResult?.let {
-            snackbarHostState.showSnackbar(it)
+            snackbarHostState.showSnackbar(it.asString(resources))
             viewModel.consumeResult()
         }
     }
@@ -396,7 +416,7 @@ fun DetailScreen(
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             val launched = try {
-                context.startActivity(Intent.createChooser(intent, "Share clean copy"))
+                context.startActivity(Intent.createChooser(intent, resources.getString(R.string.share_clean_copy)))
                 systemDialogs.opening()
                 true
             } catch (e: Exception) {
@@ -411,7 +431,7 @@ fun DetailScreen(
             TopAppBar(
                 title = {
                     Text(
-                        photo?.displayName ?: "Photo Details",
+                        photo?.displayName ?: stringResource(R.string.detail_title),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -420,7 +440,7 @@ fun DetailScreen(
                     IconButton(onClick = onBack) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back"
+                            contentDescription = stringResource(R.string.back)
                         )
                     }
                 },
@@ -437,7 +457,7 @@ fun DetailScreen(
                         ) {
                             Icon(
                                 imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                contentDescription = if (isFavorite) "Unfavorite" else "Favorite",
+                                contentDescription = stringResource(if (isFavorite) R.string.unfavorite else R.string.favorite),
                                 tint = if (isFavorite) androidx.compose.ui.graphics.Color.Red
                                 else MaterialTheme.colorScheme.onSurface
                             )
@@ -467,7 +487,9 @@ fun DetailScreen(
                             Icon(Icons.Filled.Share, contentDescription = null)
                         }
                     },
-                    text = { Text(if (isExporting) "Exporting..." else "Export Clean") },
+                    text = {
+                        Text(stringResource(if (isExporting) R.string.detail_exporting else R.string.detail_export))
+                    },
                     expanded = true
                 )
             }
@@ -483,7 +505,7 @@ fun DetailScreen(
             ) {
                 if (notFound) {
                     Text(
-                        "This photo is no longer available",
+                        stringResource(R.string.viewer_not_found),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -576,7 +598,10 @@ fun DetailScreen(
 @Composable
 private fun PhotoInfoCard(photo: Photo) {
     val context = LocalContext.current
-    val dateFormat = remember { SimpleDateFormat("MMM dd, yyyy \u2022 HH:mm", Locale.getDefault()) }
+    // The system formats follow the device language and its 12/24-hour setting.
+    val dateFormat = remember { DateFormat.getMediumDateFormat(context) }
+    val timeFormat = remember { DateFormat.getTimeFormat(context) }
+    val taken = Date(photo.dateAdded * 1000L)
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -586,16 +611,22 @@ private fun PhotoInfoCard(photo: Photo) {
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                "File Info",
+                stringResource(R.string.detail_file_info),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(modifier = Modifier.height(12.dp))
-            InfoRow("Name", photo.displayName)
-            InfoRow("Dimensions", "${photo.width} \u00D7 ${photo.height}")
-            InfoRow("Size", Formatter.formatShortFileSize(context, photo.size))
-            InfoRow("Type", photo.mimeType)
-            InfoRow("Date", dateFormat.format(Date(photo.dateAdded * 1000L)))
+            InfoRow(stringResource(R.string.detail_name), photo.displayName)
+            InfoRow(
+                stringResource(R.string.detail_dimensions),
+                stringResource(R.string.detail_dimensions_value, photo.width, photo.height)
+            )
+            InfoRow(stringResource(R.string.detail_size), Formatter.formatShortFileSize(context, photo.size))
+            InfoRow(stringResource(R.string.detail_type), photo.mimeType)
+            InfoRow(
+                stringResource(R.string.detail_date),
+                "${dateFormat.format(taken)} \u2022 ${timeFormat.format(taken)}"
+            )
         }
     }
 }
@@ -630,7 +661,7 @@ private fun ExifCard(exif: ExifMetadata?, onAllowLocation: () -> Unit) {
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                "EXIF Metadata",
+                stringResource(R.string.exif_title),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
@@ -638,36 +669,40 @@ private fun ExifCard(exif: ExifMetadata?, onAllowLocation: () -> Unit) {
 
             if (exif == null || !exif.hasExif) {
                 Text(
-                    "No EXIF data found",
+                    stringResource(R.string.exif_none),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
-                ExifRow("Camera", listOfNotNull(exif.make, exif.model).joinToString(" "))
-                ExifRow("Lens", exif.lens)
-                ExifRow("Date Taken", exif.dateTimeOriginal)
-                ExifRow("Exposure", exif.exposureTime)
-                ExifRow("Aperture", exif.fNumber)
-                ExifRow("ISO", exif.iso)
-                ExifRow("Focal Length", exif.focalLength)
+                ExifRow(stringResource(R.string.exif_camera), listOfNotNull(exif.make, exif.model).joinToString(" "))
+                ExifRow(stringResource(R.string.exif_lens), exif.lens)
+                ExifRow(stringResource(R.string.exif_date_taken), exif.dateTimeOriginal)
+                ExifRow(stringResource(R.string.exif_exposure), exif.exposureTime)
+                ExifRow(stringResource(R.string.exif_aperture), exif.fNumber)
+                ExifRow(stringResource(R.string.exif_iso), exif.iso)
+                ExifRow(stringResource(R.string.exif_focal_length), exif.focalLength)
                 LocationRow(exif = exif, onAllowLocation = onAllowLocation)
                 ExifRow(
-                    "Orientation",
+                    stringResource(R.string.exif_orientation),
                     exif.orientation?.let {
                         when (it) {
-                            1 -> "Normal"
-                            3 -> "Rotated 180\u00B0"
-                            6 -> "Rotated 90\u00B0 CW"
-                            8 -> "Rotated 90\u00B0 CCW"
-                            else -> "Value $it"
+                            1 -> stringResource(R.string.orientation_normal)
+                            3 -> stringResource(R.string.orientation_180)
+                            6 -> stringResource(R.string.orientation_90_cw)
+                            8 -> stringResource(R.string.orientation_90_ccw)
+                            else -> stringResource(R.string.orientation_other, it)
                         }
                     }
                 )
+                val width = exif.imageWidth
+                val height = exif.imageLength
                 ExifRow(
-                    "Image Size",
-                    listOfNotNull(exif.imageWidth, exif.imageLength)
-                        .takeIf { it.size == 2 }
-                        ?.let { "${it[0]} \u00D7 ${it[1]}" }
+                    stringResource(R.string.exif_image_size),
+                    if (width != null && height != null) {
+                        stringResource(R.string.detail_dimensions_value, width, height)
+                    } else {
+                        null
+                    }
                 )
             }
         }
@@ -677,7 +712,7 @@ private fun ExifCard(exif: ExifMetadata?, onAllowLocation: () -> Unit) {
 @Composable
 private fun LocationRow(exif: ExifMetadata, onAllowLocation: () -> Unit) {
     if (exif.hasLocation || !exif.locationHidden) {
-        ExifRow("GPS", formatLocation(exif))
+        ExifRow(stringResource(R.string.exif_gps), formatLocation(exif))
         return
     }
     // Without ACCESS_MEDIA_LOCATION, Android hides location, so "none" would be a guess.
@@ -688,19 +723,25 @@ private fun LocationRow(exif: ExifMetadata, onAllowLocation: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "GPS",
+            text = stringResource(R.string.exif_gps),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(0.4f)
         )
         Column(modifier = Modifier.weight(0.6f)) {
             Text(
-                text = "Hidden by Android until you allow location access",
+                text = stringResource(R.string.location_hidden),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            TextButton(onClick = onAllowLocation, contentPadding = PaddingValues(0.dp)) {
-                Text("Allow")
+            val allowLabel = stringResource(R.string.location_allow_desc)
+            TextButton(
+                onClick = onAllowLocation,
+                contentPadding = PaddingValues(0.dp),
+                // "Allow" alone says nothing out of context.
+                modifier = Modifier.semantics { contentDescription = allowLabel }
+            ) {
+                Text(stringResource(R.string.location_allow))
             }
         }
     }
@@ -733,7 +774,7 @@ private fun ExifRow(label: String, value: String?) {
             modifier = Modifier.weight(0.4f)
         )
         Text(
-            text = value ?: "Not available",
+            text = value ?: stringResource(R.string.not_available),
             style = MaterialTheme.typography.bodyMedium,
             color = if (value == null) MaterialTheme.colorScheme.onSurfaceVariant
             else MaterialTheme.colorScheme.onSurface,
@@ -755,30 +796,32 @@ private fun StripModeCard(
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                "Strip Mode",
+                stringResource(R.string.strip_mode_title),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                "Choose what metadata to remove from the exported copy",
+                stringResource(R.string.strip_mode_desc),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.height(8.dp))
 
-            StripModeRow(
-                label = "Remove All Metadata",
-                description = "Removes EXIF, XMP, IPTC, comments and content credentials. Keeps only colour data and orientation.",
-                selected = selected == StripMode.ALL,
-                onClick = { onSelect(StripMode.ALL) }
-            )
-            StripModeRow(
-                label = "Remove GPS Only",
-                description = "Keeps camera EXIF in JPEG and PNG, including its text fields and time zone. Removes GPS, XMP, IPTC, maker notes and comments. Other formats are re-encoded without metadata.",
-                selected = selected == StripMode.GPS_ONLY,
-                onClick = { onSelect(StripMode.GPS_ONLY) }
-            )
+            Column(Modifier.selectableGroup()) {
+                StripModeRow(
+                    label = stringResource(R.string.strip_all),
+                    description = stringResource(R.string.strip_all_desc),
+                    selected = selected == StripMode.ALL,
+                    onClick = { onSelect(StripMode.ALL) }
+                )
+                StripModeRow(
+                    label = stringResource(R.string.strip_gps),
+                    description = stringResource(R.string.strip_gps_desc),
+                    selected = selected == StripMode.GPS_ONLY,
+                    onClick = { onSelect(StripMode.GPS_ONLY) }
+                )
+            }
         }
     }
 }
@@ -793,11 +836,13 @@ private fun StripModeRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .selectable(selected = selected, onClick = onClick)
+            .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        RadioButton(selected = selected, onClick = onClick)
+        // The whole row is the click target; a second handler here would be a
+        // separate focus stop for TalkBack.
+        RadioButton(selected = selected, onClick = null)
         Column(modifier = Modifier.padding(start = 8.dp)) {
             Text(label, style = MaterialTheme.typography.bodyMedium)
             Text(
@@ -828,13 +873,13 @@ private fun ComparisonCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Export Comparison",
+                    stringResource(R.string.comparison_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
                 TextButton(onClick = onDismiss) {
-                    Text("Dismiss", color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Text(stringResource(R.string.dismiss), color = MaterialTheme.colorScheme.onPrimaryContainer)
                 }
             }
             Spacer(modifier = Modifier.height(12.dp))
@@ -842,21 +887,25 @@ private fun ComparisonCard(
             val diffs = listOf(
                 // Raw GPS tags count as present even when Android redacted their values.
                 Triple(
-                    "GPS Location",
+                    stringResource(R.string.comparison_gps),
                     original.hasLocation || original.gpsLatitude != null,
                     clean.hasLocation || clean.gpsLatitude != null
                 ),
                 Triple(
-                    "Camera Info",
+                    stringResource(R.string.comparison_camera),
                     original.make != null || original.model != null,
                     clean.make != null || clean.model != null
                 ),
-                Triple("Lens", original.lens != null, clean.lens != null),
-                Triple("Date Taken", original.dateTimeOriginal != null, clean.dateTimeOriginal != null),
-                Triple("Exposure", original.exposureTime != null, clean.exposureTime != null),
-                Triple("Aperture", original.fNumber != null, clean.fNumber != null),
-                Triple("ISO", original.iso != null, clean.iso != null),
-                Triple("Focal Length", original.focalLength != null, clean.focalLength != null)
+                Triple(stringResource(R.string.exif_lens), original.lens != null, clean.lens != null),
+                Triple(
+                    stringResource(R.string.exif_date_taken),
+                    original.dateTimeOriginal != null,
+                    clean.dateTimeOriginal != null
+                ),
+                Triple(stringResource(R.string.exif_exposure), original.exposureTime != null, clean.exposureTime != null),
+                Triple(stringResource(R.string.exif_aperture), original.fNumber != null, clean.fNumber != null),
+                Triple(stringResource(R.string.exif_iso), original.iso != null, clean.iso != null),
+                Triple(stringResource(R.string.exif_focal_length), original.focalLength != null, clean.focalLength != null)
             )
 
             diffs.forEach { (label, orig, cleaned) ->
@@ -881,9 +930,9 @@ private fun ComparisonRow(label: String, original: Boolean, clean: Boolean) {
         )
         Text(
             text = when {
-                original && !clean -> "Removed"
-                original && clean -> "Preserved"
-                else -> "Not present"
+                original && !clean -> stringResource(R.string.comparison_removed)
+                original && clean -> stringResource(R.string.comparison_preserved)
+                else -> stringResource(R.string.comparison_not_present)
             },
             style = MaterialTheme.typography.bodyMedium,
             color = when {

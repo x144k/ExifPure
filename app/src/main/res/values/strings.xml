@@ -85,6 +85,174 @@
     <string name="history_empty">No exports yet</string>
     <string name="history_empty_desc">Clean copies you export will appear here</string>
     <string name="history_from">From: %1$s</string>
+    <string name="history_mode_all">All Metadata</string>
+    <string name="history_mode_gps">GPS Only</string>
+
+    <!-- Shared -->
+    <string name="retry">Retry</string>
+    <string name="cancel">Cancel</string>
+    <string name="done">Done</string>
+    <string name="dismiss">Dismiss</string>
+    <string name="search">Search</string>
+    <string name="refresh">Refresh</string>
+    <string name="sort">Sort</string>
+    <string name="clear">Clear</string>
+    <string name="delete">Delete</string>
+    <string name="favorite">Favorite</string>
+    <string name="unfavorite">Unfavorite</string>
+    <string name="not_available">Not available</string>
+    <string name="unknown_album">Unknown album</string>
+    <string name="location_denied">Location stays hidden. You can allow it later in system settings.</string>
+    <plurals name="photo_count">
+        <item quantity="one">%d photo</item>
+        <item quantity="other">%d photos</item>
+    </plurals>
+
+    <!-- Splash -->
+    <string name="splash_tagline">Your photos. Your privacy.</string>
+    <string name="splash_skip">Skip</string>
+
+    <!-- Gallery -->
+    <string name="gallery_albums">Albums</string>
+    <plurals name="gallery_shown_count">
+        <item quantity="one">%1$d / %2$d photo</item>
+        <item quantity="other">%1$d / %2$d photos</item>
+    </plurals>
+    <plurals name="gallery_album_count">
+        <item quantity="one">%d album</item>
+        <item quantity="other">%d albums</item>
+    </plurals>
+    <string name="gallery_show_photos">Show Photos</string>
+    <string name="gallery_show_albums">Show Albums</string>
+    <string name="gallery_search_hint">Search photos…</string>
+    <string name="gallery_close_search">Close search</string>
+    <plurals name="gallery_selected_count">
+        <item quantity="one">%d selected</item>
+        <item quantity="other">%d selected</item>
+    </plurals>
+    <string name="gallery_share_selected">Share Clean</string>
+    <string name="gallery_select">Select</string>
+    <string name="gallery_deselect">Deselect</string>
+    <string name="gallery_selected">Selected</string>
+    <string name="gallery_scanning">Scanning EXIF data…</string>
+    <string name="filter_favorites">Favorites</string>
+    <string name="filter_with_exif">With EXIF</string>
+    <string name="filter_has_gps">Has GPS</string>
+    <string name="gps_badge">GPS</string>
+    <string name="gps_badge_desc">Has GPS</string>
+    <plurals name="gallery_delete_title">
+        <item quantity="one">Delete %d photo?</item>
+        <item quantity="other">Delete %d photos?</item>
+    </plurals>
+    <string name="gallery_delete_text">This cannot be undone. Photos will be permanently deleted.</string>
+    <string name="gallery_no_photos">No photos found on device</string>
+    <string name="gallery_no_albums">No albums found</string>
+    <string name="gallery_permission_title">Photo access required</string>
+    <string name="gallery_grant_permission">Grant Permission</string>
+    <string name="gallery_load_failed">Could not load photos</string>
+    <string name="gallery_prefs_failed">Could not load preferences</string>
+    <plurals name="gallery_deleted_count">
+        <item quantity="one">Deleted %d photo</item>
+        <item quantity="other">Deleted %d photos</item>
+    </plurals>
+    <string name="gallery_deleted">Photos deleted</string>
+    <string name="gallery_delete_cancelled">Deletion cancelled</string>
+    <string name="gallery_delete_failed">Could not delete photos</string>
+    <string name="gallery_export_failed">Export failed: %s</string>
+    <!-- Counted by the number that failed. -->
+    <plurals name="gallery_export_partial">
+        <item quantity="one">Exported %1$d, %2$d failed: %3$s</item>
+        <item quantity="other">Exported %1$d, %2$d failed: %3$s</item>
+    </plurals>
+    <plurals name="gallery_exported_count">
+        <item quantity="one">Exported %d clean copy</item>
+        <item quantity="other">Exported %d clean copies</item>
+    </plurals>
+
+    <!-- Detail -->
+    <string name="detail_title">Photo Details</string>
+    <string name="detail_export">Export Clean</string>
+    <string name="detail_exporting">Exporting…</string>
+    <string name="detail_file_info">File Info</string>
+    <string name="detail_name">Name</string>
+    <string name="detail_dimensions">Dimensions</string>
+    <string name="detail_dimensions_value">%1$d × %2$d</string>
+    <string name="detail_size">Size</string>
+    <string name="detail_type">Type</string>
+    <string name="detail_date">Date</string>
+    <string name="exif_title">EXIF Metadata</string>
+    <string name="exif_none">No EXIF data found</string>
+    <string name="exif_camera">Camera</string>
+    <string name="exif_lens">Lens</string>
+    <string name="exif_date_taken">Date Taken</string>
+    <string name="exif_exposure">Exposure</string>
+    <string name="exif_aperture">Aperture</string>
+    <string name="exif_iso">ISO</string>
+    <string name="exif_focal_length">Focal Length</string>
+    <string name="exif_gps">GPS</string>
+    <string name="exif_orientation">Orientation</string>
+    <string name="exif_image_size">Image Size</string>
+    <string name="orientation_normal">Normal</string>
+    <string name="orientation_180">Rotated 180°</string>
+    <string name="orientation_90_cw">Rotated 90° CW</string>
+    <string name="orientation_90_ccw">Rotated 90° CCW</string>
+    <string name="orientation_other">Value %d</string>
+    <string name="location_hidden">Hidden by Android until you allow location access</string>
+    <string name="location_allow">Allow</string>
+    <string name="location_allow_desc">Allow location access</string>
+    <string name="strip_mode_title">Strip Mode</string>
+    <string name="strip_mode_desc">Choose what metadata to remove from the exported copy</string>
+    <string name="strip_all_desc">Removes EXIF, XMP, IPTC, comments and content credentials. Keeps only colour data and orientation.</string>
+    <string name="strip_gps_desc">Keeps camera EXIF in JPEG and PNG, including its text fields and time zone. Removes GPS, XMP, IPTC, maker notes and comments. Other formats are re-encoded without metadata.</string>
+    <string name="comparison_title">Export Comparison</string>
+    <string name="comparison_gps">GPS Location</string>
+    <string name="comparison_camera">Camera Info</string>
+    <string name="comparison_removed">Removed</string>
+    <string name="comparison_preserved">Preserved</string>
+    <string name="comparison_not_present">Not present</string>
+    <string name="export_saved">Clean copy saved</string>
+    <string name="export_saved_reencoded">Clean copy saved (re-encoded as %s)</string>
+    <string name="export_saved_resized">Clean copy saved (re-encoded as %1$s and resized to fit %2$d px)</string>
+
+    <!-- Export errors, shared by the photo screen, gallery and share flows -->
+    <string name="export_failed">Export failed</string>
+    <string name="export_error_too_large">Image exceeds 200 MB size limit</string>
+    <string name="export_error_gps_unsafe">Can\'t safely remove only GPS from this image. Use Remove All Metadata.</string>
+    <string name="export_error_gps_unsafe_default">Can\'t safely remove only GPS from this image. Set the default strip mode to Remove All Metadata in Settings.</string>
+    <string name="export_error_verification">Export stopped: the clean copy still contained metadata</string>
+    <string name="export_error_verification_gps">Export stopped: the clean copy still contained metadata. Use Remove All Metadata.</string>
+    <string name="export_error_verification_gps_default">Export stopped: the clean copy still contained metadata. Set the default strip mode to Remove All Metadata in Settings.</string>
+    <string name="export_error_unreadable">Unable to read this image</string>
+    <string name="export_error_storage">Unable to save to device storage</string>
+    <string name="export_error_corrupted">Unsupported or corrupted image</string>
+    <string name="export_error_no_memory">Not enough memory to convert this image</string>
+    <string name="export_error_access">Android denied access to this photo</string>
+    <string name="export_error_access_share">Access denied by the sharing app</string>
+    <string name="export_error_timeout_share">Sharing app did not respond in time</string>
+
+    <!-- Share screen -->
+    <string name="share_clean_copies">Share clean copies</string>
+    <string name="share_processing">Stripping metadata…</string>
+    <string name="share_progress">Image %1$d of %2$d</string>
+    <plurals name="share_saved_count">
+        <item quantity="one">%d clean copy saved</item>
+        <item quantity="other">%d clean copies saved</item>
+    </plurals>
+    <!-- Counted by the number that failed. -->
+    <plurals name="share_saved_and_failed">
+        <item quantity="one">%1$d saved, %2$d failed</item>
+        <item quantity="other">%1$d saved, %2$d failed</item>
+    </plurals>
+    <string name="share_export_succeeded">Export succeeded</string>
+    <string name="share_no_app">No app available to share</string>
+    <string name="share_unavailable">Unable to share right now</string>
+    <string name="share_processing_failed">Processing failed</string>
+    <!-- Read by TalkBack when processing fails: title, then the reason. -->
+    <string name="share_failed_status">Processing failed. %s</string>
+    <string name="share_too_many">Too many images (max %d)</string>
+
+    <!-- Viewer -->
+    <string name="viewer_zoom">Zoom in or out</string>
 
     <!-- Settings misc -->
     <string name="settings_quality_percent">%1$d%%</string>

@@ -14,9 +14,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -44,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -104,34 +108,47 @@ fun SettingsScreen(
 
                     Text(stringResource(R.string.settings_theme), style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(4.dp))
-                    ThemeRow(stringResource(R.string.theme_system), EncryptedPreferenceStorage.VALUE_SYSTEM, theme) { theme = it; container.setThemeMode(it) }
-                    ThemeRow(stringResource(R.string.theme_light), EncryptedPreferenceStorage.VALUE_LIGHT, theme) { theme = it; container.setThemeMode(it) }
-                    ThemeRow(stringResource(R.string.theme_dark), EncryptedPreferenceStorage.VALUE_DARK, theme) { theme = it; container.setThemeMode(it) }
+                    Column(Modifier.selectableGroup()) {
+                        ThemeRow(stringResource(R.string.theme_system), EncryptedPreferenceStorage.VALUE_SYSTEM, theme) { theme = it; container.setThemeMode(it) }
+                        ThemeRow(stringResource(R.string.theme_light), EncryptedPreferenceStorage.VALUE_LIGHT, theme) { theme = it; container.setThemeMode(it) }
+                        ThemeRow(stringResource(R.string.theme_dark), EncryptedPreferenceStorage.VALUE_DARK, theme) { theme = it; container.setThemeMode(it) }
+                    }
 
                     Spacer(Modifier.height(16.dp))
 
                     Text(stringResource(R.string.settings_grid_size), style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(4.dp))
-                    ThemeRow(stringResource(R.string.grid_small), EncryptedPreferenceStorage.GRID_SMALL, gridSize) { gridSize = it; prefs.gridSize = it }
-                    ThemeRow(stringResource(R.string.grid_medium), EncryptedPreferenceStorage.GRID_MEDIUM, gridSize) { gridSize = it; prefs.gridSize = it }
-                    ThemeRow(stringResource(R.string.grid_large), EncryptedPreferenceStorage.GRID_LARGE, gridSize) { gridSize = it; prefs.gridSize = it }
+                    Column(Modifier.selectableGroup()) {
+                        ThemeRow(stringResource(R.string.grid_small), EncryptedPreferenceStorage.GRID_SMALL, gridSize) { gridSize = it; prefs.gridSize = it }
+                        ThemeRow(stringResource(R.string.grid_medium), EncryptedPreferenceStorage.GRID_MEDIUM, gridSize) { gridSize = it; prefs.gridSize = it }
+                        ThemeRow(stringResource(R.string.grid_large), EncryptedPreferenceStorage.GRID_LARGE, gridSize) { gridSize = it; prefs.gridSize = it }
+                    }
 
                     Spacer(Modifier.height(16.dp))
 
                     Text(stringResource(R.string.settings_sort_order), style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(4.dp))
-                    ThemeRow(stringResource(R.string.sort_date_added_desc), EncryptedPreferenceStorage.SORT_DATE_ADDED_DESC, sortOrder) { sortOrder = it; prefs.sortOrder = it }
-                    ThemeRow(stringResource(R.string.sort_date_added_asc), EncryptedPreferenceStorage.SORT_DATE_ADDED_ASC, sortOrder) { sortOrder = it; prefs.sortOrder = it }
-                    ThemeRow(stringResource(R.string.sort_name_asc), EncryptedPreferenceStorage.SORT_NAME_ASC, sortOrder) { sortOrder = it; prefs.sortOrder = it }
-                    ThemeRow(stringResource(R.string.sort_name_desc), EncryptedPreferenceStorage.SORT_NAME_DESC, sortOrder) { sortOrder = it; prefs.sortOrder = it }
-                    ThemeRow(stringResource(R.string.sort_size_desc), EncryptedPreferenceStorage.SORT_SIZE_DESC, sortOrder) { sortOrder = it; prefs.sortOrder = it }
+                    Column(Modifier.selectableGroup()) {
+                        ThemeRow(stringResource(R.string.sort_date_added_desc), EncryptedPreferenceStorage.SORT_DATE_ADDED_DESC, sortOrder) { sortOrder = it; prefs.sortOrder = it }
+                        ThemeRow(stringResource(R.string.sort_date_added_asc), EncryptedPreferenceStorage.SORT_DATE_ADDED_ASC, sortOrder) { sortOrder = it; prefs.sortOrder = it }
+                        ThemeRow(stringResource(R.string.sort_name_asc), EncryptedPreferenceStorage.SORT_NAME_ASC, sortOrder) { sortOrder = it; prefs.sortOrder = it }
+                        ThemeRow(stringResource(R.string.sort_name_desc), EncryptedPreferenceStorage.SORT_NAME_DESC, sortOrder) { sortOrder = it; prefs.sortOrder = it }
+                        ThemeRow(stringResource(R.string.sort_size_desc), EncryptedPreferenceStorage.SORT_SIZE_DESC, sortOrder) { sortOrder = it; prefs.sortOrder = it }
+                    }
                 }
             }
 
             Card(modifier = Modifier.padding(16.dp)) {
+                // The whole row toggles, so tapping the label works and TalkBack
+                // reads label and state as one switch.
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .toggleable(
+                            value = haptic,
+                            role = Role.Switch,
+                            onValueChange = { haptic = it; prefs.hapticEnabled = it }
+                        )
                         .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -139,10 +156,7 @@ fun SettingsScreen(
                         Text(stringResource(R.string.settings_haptic), style = MaterialTheme.typography.titleMedium)
                         Text(stringResource(R.string.settings_haptic_desc), style = MaterialTheme.typography.bodySmall)
                     }
-                    Switch(
-                        checked = haptic,
-                        onCheckedChange = { haptic = it; prefs.hapticEnabled = it }
-                    )
+                    Switch(checked = haptic, onCheckedChange = null)
                 }
             }
 
@@ -157,23 +171,29 @@ fun SettingsScreen(
                     Text(stringResource(R.string.settings_default_strip), style = MaterialTheme.typography.bodyMedium)
                     Text(stringResource(R.string.settings_default_strip_desc), style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(4.dp))
-                    ThemeRow(stringResource(R.string.strip_all), EncryptedPreferenceStorage.STRIP_ALL, defaultStrip) { defaultStrip = it; prefs.defaultStripMode = it }
-                    ThemeRow(stringResource(R.string.strip_gps), EncryptedPreferenceStorage.STRIP_GPS, defaultStrip) { defaultStrip = it; prefs.defaultStripMode = it }
+                    Column(Modifier.selectableGroup()) {
+                        ThemeRow(stringResource(R.string.strip_all), EncryptedPreferenceStorage.STRIP_ALL, defaultStrip) { defaultStrip = it; prefs.defaultStripMode = it }
+                        ThemeRow(stringResource(R.string.strip_gps), EncryptedPreferenceStorage.STRIP_GPS, defaultStrip) { defaultStrip = it; prefs.defaultStripMode = it }
+                    }
 
                     Spacer(Modifier.height(16.dp))
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .toggleable(
+                                value = silentShare,
+                                role = Role.Switch,
+                                onValueChange = { silentShare = it; prefs.silentShareEnabled = it }
+                            )
+                            .heightIn(min = 48.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(stringResource(R.string.settings_silent_share), style = MaterialTheme.typography.bodyMedium)
                             Text(stringResource(R.string.settings_silent_share_desc), style = MaterialTheme.typography.bodySmall)
                         }
-                        Switch(
-                            checked = silentShare,
-                            onCheckedChange = { silentShare = it; prefs.silentShareEnabled = it }
-                        )
+                        Switch(checked = silentShare, onCheckedChange = null)
                     }
                 }
             }
@@ -403,11 +423,35 @@ private fun LockSettings() {
         }
     }
 
+    fun onLockToggle(checked: Boolean) {
+        if (authInFlight) return
+        if (!canAuthStrong && !checked) {
+            turnOffWithScreenLock()
+        } else {
+            requestAuthBeforeToggle(checked) { success ->
+                if (success) {
+                    prefs.appLockEnabled = checked
+                    lockEnabled = checked
+                    showAuthError = null
+                } else {
+                    showAuthError = resources.getString(R.string.lock_auth_failed)
+                }
+            }
+        }
+    }
+
     Column {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 4.dp),
+                .toggleable(
+                    value = lockEnabled,
+                    enabled = canAuthStrong || lockEnabled,
+                    role = Role.Switch,
+                    onValueChange = ::onLockToggle
+                )
+                .padding(vertical = 4.dp)
+                .heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -417,22 +461,7 @@ private fun LockSettings() {
             Switch(
                 checked = lockEnabled,
                 enabled = canAuthStrong || lockEnabled,
-                onCheckedChange = { checked ->
-                    if (authInFlight) return@Switch
-                    if (!canAuthStrong && !checked) {
-                        turnOffWithScreenLock()
-                    } else {
-                        requestAuthBeforeToggle(checked) { success ->
-                            if (success) {
-                                prefs.appLockEnabled = checked
-                                lockEnabled = checked
-                                showAuthError = null
-                            } else {
-                                showAuthError = resources.getString(R.string.lock_auth_failed)
-                            }
-                        }
-                    }
-                }
+                onCheckedChange = null
             )
         }
         if (!canAuthStrong && !lockEnabled) {
@@ -461,15 +490,16 @@ private fun ThemeRow(label: String, value: String, current: String, onSelect: (S
             .fillMaxWidth()
             .selectable(
                 selected = current == value,
+                role = Role.RadioButton,
                 onClick = { onSelect(value) }
             )
-            .padding(vertical = 4.dp),
+            .padding(vertical = 4.dp)
+            // The radio no longer pads itself to 48 dp now that the row takes the click.
+            .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        RadioButton(
-            selected = current == value,
-            onClick = { onSelect(value) }
-        )
+        // The row handles the click; see the switch rows above.
+        RadioButton(selected = current == value, onClick = null)
         Text(label, style = MaterialTheme.typography.bodyMedium)
     }
 }

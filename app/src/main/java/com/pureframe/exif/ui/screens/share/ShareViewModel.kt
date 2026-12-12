@@ -6,14 +6,18 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.pureframe.exif.R
 import com.pureframe.exif.data.local.ExportErrors
+import com.pureframe.exif.data.local.ExportOrigin
 import com.pureframe.exif.data.local.ImageTooLargeException
 import com.pureframe.exif.data.local.MetadataStripper
 import com.pureframe.exif.data.model.Photo
 import com.pureframe.exif.data.repository.PhotoRepository
+import com.pureframe.exif.ui.UiText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -34,7 +38,7 @@ sealed class ShareUiState {
     data object Idle : ShareUiState()
     data class Processing(val current: Int, val total: Int) : ShareUiState()
     data class Success(val results: List<ShareResult>) : ShareUiState()
-    data class Error(val message: String) : ShareUiState()
+    data class Error(val message: UiText) : ShareUiState()
 }
 
 data class ShareResult(
@@ -42,7 +46,7 @@ data class ShareResult(
     val success: Boolean,
     val cleanUri: Uri? = null,
     val mimeType: String? = null,
-    val error: String? = null
+    @param:StringRes val error: Int? = null
 )
 
 class ShareViewModel(
@@ -72,11 +76,11 @@ class ShareViewModel(
         viewModelScope.launch {
             try {
                 if (uris.isEmpty()) {
-                    _uiState.value = ShareUiState.Error("No images to process")
+                    _uiState.value = ShareUiState.Error(UiText.Res(R.string.share_no_images))
                     return@launch
                 }
                 if (uris.size > MAX_URI_COUNT) {
-                    _uiState.value = ShareUiState.Error("Too many images (max $MAX_URI_COUNT)")
+                    _uiState.value = ShareUiState.Error(UiText.Res(R.string.share_too_many, listOf(MAX_URI_COUNT)))
                     return@launch
                 }
 
@@ -108,13 +112,13 @@ class ShareViewModel(
                             return@withContext ShareResult(
                                 originalName = uri.lastPathSegment ?: "unknown",
                                 success = false,
-                                error = "Sharing app did not respond in time"
+                                error = R.string.export_error_timeout_share
                             )
                         } catch (e: SecurityException) {
                             return@withContext ShareResult(
                                 originalName = uri.lastPathSegment ?: "unknown",
                                 success = false,
-                                error = "Access denied by the sharing app"
+                                error = R.string.export_error_access_share
                             )
                         } catch (e: Exception) {
                             if (e is CancellationException) throw e
@@ -123,8 +127,9 @@ class ShareViewModel(
                                 originalName = uri.lastPathSegment ?: "unknown",
                                 success = false,
                                 error = when (e) {
-                                    is IllegalArgumentException -> "Unsupported or corrupted image"
-                                    else -> "Failed to read image"
+                                    is ImageTooLargeException -> R.string.export_error_too_large
+                                    is IllegalArgumentException -> R.string.export_error_corrupted
+                                    else -> R.string.export_error_unreadable
                                 }
                             )
                         }
@@ -142,7 +147,7 @@ class ShareViewModel(
                             success = exported != null,
                             cleanUri = exported?.uri,
                             mimeType = exported?.mimeType,
-                            error = exception?.let { ExportErrors.userMessage(it) }
+                            error = exception?.let { ExportErrors.userMessage(it, defaultMode, ExportOrigin.SHARE) }
                         )
                     }
                     results.add(result)
@@ -153,7 +158,7 @@ class ShareViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Batch processing failed: ${e.javaClass.simpleName}")
-                _uiState.value = ShareUiState.Error("Processing failed")
+                _uiState.value = ShareUiState.Error(UiText.Res(R.string.share_processing_failed))
             } finally {
                 isProcessing.set(false)
             }

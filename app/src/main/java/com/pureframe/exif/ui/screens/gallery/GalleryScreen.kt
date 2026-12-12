@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -79,6 +80,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -89,7 +91,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -107,13 +115,17 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import android.util.Log
 import coil.compose.AsyncImage
 import com.pureframe.exif.ExifPureApplication
+import com.pureframe.exif.R
 import com.pureframe.exif.data.local.ExifDataSourceImpl
 import com.pureframe.exif.data.local.ExportErrors
+import com.pureframe.exif.data.local.ExportOrigin
 import com.pureframe.exif.data.model.Album
 import com.pureframe.exif.data.model.ExifSummary
 import com.pureframe.exif.data.model.Photo
 import com.pureframe.exif.data.model.StripMode
 import com.pureframe.exif.data.repository.PhotoRepository
+import com.pureframe.exif.ui.UiText
+import com.pureframe.exif.ui.asString
 import com.pureframe.exif.ui.components.ShimmerBox
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -185,8 +197,9 @@ class GalleryViewModel(
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
-    private val _error = MutableStateFlow<String?>(null)
-    val error: StateFlow<String?> = _error.asStateFlow()
+    private val _error = MutableStateFlow<Int?>(null)
+    /** String resource for a load failure, shown in place of the grid. */
+    val error: StateFlow<Int?> = _error.asStateFlow()
 
     // Album list
     private val _albums = MutableStateFlow<List<Album>>(emptyList())
@@ -215,8 +228,8 @@ class GalleryViewModel(
     private val _batchProgress = MutableStateFlow(false)
     val batchProgress: StateFlow<Boolean> = _batchProgress.asStateFlow()
 
-    private val _batchResult = MutableStateFlow<String?>(null)
-    val batchResult: StateFlow<String?> = _batchResult.asStateFlow()
+    private val _batchResult = MutableStateFlow<UiText?>(null)
+    val batchResult: StateFlow<UiText?> = _batchResult.asStateFlow()
 
     private val _shareUris = MutableStateFlow<List<android.net.Uri>>(emptyList())
     val shareUris: StateFlow<List<android.net.Uri>> = _shareUris.asStateFlow()
@@ -405,7 +418,7 @@ class GalleryViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _error.value = "Could not load photos"
+                _error.value = R.string.gallery_load_failed
                 Log.e(TAG, "Failed to load photos", e)
             } finally {
                 _isLoading.value = false
@@ -540,7 +553,7 @@ class GalleryViewModel(
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Failed to load $name", e)
-            if (setError) _error.value = "Could not load preferences"
+            if (setError) _error.value = R.string.gallery_prefs_failed
         }
     }
 
@@ -704,7 +717,7 @@ class GalleryViewModel(
                 when (val result = repository.deletePhotos(photos)) {
                     is com.pureframe.exif.data.local.DeleteResult.Success -> {
                         savedStateHandle["pendingDeleteUris"] = null
-                        _batchResult.value = "Deleted ${result.count} photos"
+                        _batchResult.value = UiText.Plural(R.plurals.gallery_deleted_count, result.count)
                         clearSelection()
                         refresh()
                     }
@@ -716,7 +729,7 @@ class GalleryViewModel(
                 throw e
             } catch (e: Exception) {
                 savedStateHandle["pendingDeleteUris"] = null
-                _batchResult.value = "Could not delete photos"
+                _batchResult.value = UiText.Res(R.string.gallery_delete_failed)
                 Log.e(TAG, "Delete failed", e)
             } finally {
                 _deleteProgress.value = false
@@ -745,27 +758,27 @@ class GalleryViewModel(
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     if (resultCode == android.app.Activity.RESULT_OK) {
-                        _batchResult.value = "Photos deleted"
+                        _batchResult.value = UiText.Res(R.string.gallery_deleted)
                     } else {
-                        _batchResult.value = "Deletion cancelled"
+                        _batchResult.value = UiText.Res(R.string.gallery_delete_cancelled)
                     }
                     clearSelection()
                     refresh()
                 } else {
                     if (resultCode != android.app.Activity.RESULT_OK) {
-                        _batchResult.value = "Deletion cancelled"
+                        _batchResult.value = UiText.Res(R.string.gallery_delete_cancelled)
                         clearSelection()
                         return@launch
                     }
                     try {
                         when (val result = repository.deletePhotosByUri(uris)) {
                             is com.pureframe.exif.data.local.DeleteResult.Success -> {
-                                _batchResult.value = "Deleted ${result.count} photos"
+                                _batchResult.value = UiText.Plural(R.plurals.gallery_deleted_count, result.count)
                                 clearSelection()
                                 refresh()
                             }
                             else -> {
-                                _batchResult.value = "Could not delete photos"
+                                _batchResult.value = UiText.Res(R.string.gallery_delete_failed)
                                 clearSelection()
                             }
                         }
@@ -773,7 +786,7 @@ class GalleryViewModel(
                         throw e
                     } catch (e: Exception) {
                         savedStateHandle["pendingDeleteUris"] = null
-                        _batchResult.value = "Could not delete photos"
+                        _batchResult.value = UiText.Res(R.string.gallery_delete_failed)
                         Log.e(TAG, "Retry delete failed", e)
                     }
                 }
@@ -801,11 +814,15 @@ class GalleryViewModel(
                 val failed = results.size - success
                 val uris = results.mapNotNull { it.getOrNull() }
                 val firstException = results.firstOrNull { it.isFailure }?.exceptionOrNull()
-                val reason = ExportErrors.userMessage(firstException)
+                val reasonId = ExportErrors.userMessage(firstException, mode, ExportOrigin.GALLERY)
+                val reason = UiText.Res(reasonId)
                 _batchResult.value = when {
-                    success == 0 && failed > 0 -> "Export failed: $reason"
-                    success > 0 && failed > 0 -> "Exported $success, $failed failed: $reason"
-                    else -> "Exported $success clean copies"
+                    // Avoid "Export failed: Export failed" when there is no better reason.
+                    success == 0 && failed > 0 && reasonId == R.string.export_failed -> reason
+                    success == 0 && failed > 0 -> UiText.Res(R.string.gallery_export_failed, listOf(reason))
+                    success > 0 && failed > 0 ->
+                        UiText.Plural(R.plurals.gallery_export_partial, failed, listOf(success, failed, reason))
+                    else -> UiText.Plural(R.plurals.gallery_exported_count, success)
                 }
                 _shareUris.value = uris
                 // Keep the selection when nothing was exported, so the user can retry
@@ -814,7 +831,7 @@ class GalleryViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _batchResult.value = "Export failed"
+                _batchResult.value = UiText.Res(R.string.export_failed)
                 Log.e(TAG, "Batch export failed", e)
             } finally {
                 _batchProgress.value = false
@@ -881,6 +898,8 @@ fun GalleryScreen(
     val displayedPhotos by viewModel.displayedPhotos.collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val resources = LocalResources.current
+    val scope = rememberCoroutineScope()
 
     var isSearchActive by rememberSaveable { mutableStateOf(false) }
     var sortMenuExpanded by rememberSaveable { mutableStateOf(false) }
@@ -917,9 +936,14 @@ fun GalleryScreen(
     }
 
     // Location access is requested only when the user asks for GPS information.
+    // A refusal (or a permission Android no longer asks for) would otherwise
+    // look like nothing happened.
     val mediaLocationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { syncMediaLocationAccess() }
+    ) { granted ->
+        syncMediaLocationAccess()
+        if (!granted) scope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.location_denied)) }
+    }
 
     val intentSenderLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -964,7 +988,7 @@ fun GalleryScreen(
 
     LaunchedEffect(batchResult) {
         batchResult?.let {
-            snackbarHostState.showSnackbar(it)
+            snackbarHostState.showSnackbar(it.asString(resources))
             viewModel.consumeBatchResult()
         }
     }
@@ -989,7 +1013,7 @@ fun GalleryScreen(
                 }
             }
             try {
-                val chooser = Intent.createChooser(intent, "Share clean copies").apply {
+                val chooser = Intent.createChooser(intent, resources.getString(R.string.share_clean_copies)).apply {
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 context.startActivity(chooser)
@@ -1101,7 +1125,7 @@ fun GalleryScreen(
                         }
                     }
                     photos.isEmpty() -> EmptyState(
-                        message = error ?: "No photos found on device",
+                        message = stringResource(error ?: R.string.gallery_no_photos),
                         onRetry = { viewModel.refresh() }
                     )
                     isAlbumsHome -> AlbumGrid(
@@ -1180,16 +1204,20 @@ private fun GalleryTopAppBar(
     TopAppBar(
         title = {
             Column {
-                Text(if (isAlbumsHome) "Albums" else "EXIF Pure", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    stringResource(if (isAlbumsHome) R.string.gallery_albums else R.string.app_name),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 if (!isAlbumsHome && totalCount > 0) {
                     Text(
-                        "$photoCount / $totalCount photo${if (totalCount != 1) "s" else ""}",
+                        pluralStringResource(R.plurals.gallery_shown_count, totalCount, photoCount, totalCount),
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 1
                     )
                 } else if (isAlbumsHome) {
                     Text(
-                        "$albumCount album${if (albumCount != 1) "s" else ""}",
+                        pluralStringResource(R.plurals.gallery_album_count, albumCount, albumCount),
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 1
                     )
@@ -1200,12 +1228,14 @@ private fun GalleryTopAppBar(
             IconButton(onClick = onToggleViewMode) {
                 Icon(
                     imageVector = if (isAlbumsHome) Icons.Filled.PhotoLibrary else Icons.Filled.PhotoAlbum,
-                    contentDescription = if (isAlbumsHome) "Show Photos" else "Show Albums"
+                    contentDescription = stringResource(
+                        if (isAlbumsHome) R.string.gallery_show_photos else R.string.gallery_show_albums
+                    )
                 )
             }
             if (!isAlbumsHome) {
                 IconButton(onClick = onSearchClick) {
-                    Icon(Icons.Filled.Search, contentDescription = "Search")
+                    Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.search))
                 }
                 SortDropdownMenu(
                     sortOrder = sortOrder,
@@ -1216,10 +1246,10 @@ private fun GalleryTopAppBar(
                 )
             }
             IconButton(onClick = onRefresh) {
-                Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
+                Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.refresh))
             }
             IconButton(onClick = onSettingsClick) {
-                Icon(Icons.Filled.Settings, contentDescription = "Settings")
+                Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings_title))
             }
         }
     )
@@ -1242,9 +1272,13 @@ private fun AlbumTopAppBar(
     TopAppBar(
         title = {
             Column {
-                Text(album.bucketDisplayName ?: "Unknown Album", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    "$photoCount photo${if (photoCount != 1) "s" else ""}",
+                    album.bucketDisplayName ?: stringResource(R.string.unknown_album),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    pluralStringResource(R.plurals.photo_count, photoCount, photoCount),
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1
                 )
@@ -1252,12 +1286,12 @@ private fun AlbumTopAppBar(
         },
         navigationIcon = {
             IconButton(onClick = onBackClick) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
             }
         },
         actions = {
             IconButton(onClick = onSearchClick) {
-                Icon(Icons.Filled.Search, contentDescription = "Search")
+                Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.search))
             }
             SortDropdownMenu(
                 sortOrder = sortOrder,
@@ -1267,7 +1301,7 @@ private fun AlbumTopAppBar(
                 onSortOrderChange = onSortOrderChange
             )
             IconButton(onClick = onRefresh) {
-                Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
+                Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.refresh))
             }
         }
     )
@@ -1287,7 +1321,7 @@ private fun SearchTopAppBar(
             TextField(
                 value = query,
                 onValueChange = onQueryChange,
-                placeholder = { Text("Search photos...") },
+                placeholder = { Text(stringResource(R.string.gallery_search_hint)) },
                 singleLine = true,
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent,
@@ -1304,7 +1338,7 @@ private fun SearchTopAppBar(
         },
         navigationIcon = {
             IconButton(onClick = onClose) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close search")
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.gallery_close_search))
             }
         },
         actions = {
@@ -1313,11 +1347,11 @@ private fun SearchTopAppBar(
             // already empty, the same affordance closes search mode entirely.
             if (query.isNotEmpty()) {
                 IconButton(onClick = onClearQuery) {
-                    Icon(Icons.Filled.Close, contentDescription = "Clear")
+                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.clear))
                 }
             } else {
                 IconButton(onClick = onClose) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close search")
+                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.gallery_close_search))
                 }
             }
         }
@@ -1335,10 +1369,16 @@ private fun SelectionTopAppBar(
     onShareClick: (StripMode) -> Unit
 ) {
     TopAppBar(
-        title = { Text("$selectedCount selected", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        title = {
+            Text(
+                pluralStringResource(R.plurals.gallery_selected_count, selectedCount, selectedCount),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
         navigationIcon = {
             IconButton(onClick = onClearSelection) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Clear")
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.clear))
             }
         },
         actions = {
@@ -1346,13 +1386,13 @@ private fun SelectionTopAppBar(
                 onClick = onDeleteClick,
                 enabled = !isBusy
             ) {
-                Icon(Icons.Filled.Delete, contentDescription = "Delete")
+                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
             }
             IconButton(
                 onClick = { onShareClick(defaultStripMode) },
                 enabled = !isBusy
             ) {
-                Icon(Icons.Filled.Share, contentDescription = "Share Clean")
+                Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.gallery_share_selected))
             }
         }
     )
@@ -1368,30 +1408,30 @@ private fun SortDropdownMenu(
 ) {
     Box {
         IconButton(onClick = onExpand) {
-            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort")
+            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = stringResource(R.string.sort))
         }
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = onDismiss
         ) {
             DropdownMenuItem(
-                text = { Text("Date Added (newest)") },
+                text = { Text(stringResource(R.string.sort_date_added_desc)) },
                 onClick = { onSortOrderChange(SORT_DATE_ADDED_DESC); onDismiss() }
             )
             DropdownMenuItem(
-                text = { Text("Date Added (oldest)") },
+                text = { Text(stringResource(R.string.sort_date_added_asc)) },
                 onClick = { onSortOrderChange(SORT_DATE_ADDED_ASC); onDismiss() }
             )
             DropdownMenuItem(
-                text = { Text("Name (A-Z)") },
+                text = { Text(stringResource(R.string.sort_name_asc)) },
                 onClick = { onSortOrderChange(SORT_NAME_ASC); onDismiss() }
             )
             DropdownMenuItem(
-                text = { Text("Name (Z-A)") },
+                text = { Text(stringResource(R.string.sort_name_desc)) },
                 onClick = { onSortOrderChange(SORT_NAME_DESC); onDismiss() }
             )
             DropdownMenuItem(
-                text = { Text("Size (largest)") },
+                text = { Text(stringResource(R.string.sort_size_desc)) },
                 onClick = { onSortOrderChange(SORT_SIZE_DESC); onDismiss() }
             )
         }
@@ -1439,7 +1479,7 @@ private fun PhotoGrid(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Text("Scanning EXIF data...", style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.gallery_scanning), style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -1484,17 +1524,17 @@ private fun FilterChips(
         FilterChip(
             selected = showFavoritesOnly,
             onClick = onToggleShowFavoritesOnly,
-            label = { Text("Favorites") }
+            label = { Text(stringResource(R.string.filter_favorites)) }
         )
         FilterChip(
             selected = filterWithExif,
             onClick = onToggleFilterWithExif,
-            label = { Text("With EXIF") }
+            label = { Text(stringResource(R.string.filter_with_exif)) }
         )
         FilterChip(
             selected = filterHasGps,
             onClick = onToggleFilterHasGps,
-            label = { Text("Has GPS") }
+            label = { Text(stringResource(R.string.filter_has_gps)) }
         )
     }
 }
@@ -1529,6 +1569,11 @@ private fun PhotoGridItem(
                     if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.3f) else Color.Transparent
                 )
                 .combinedClickable(
+                    // TalkBack offers the long press as a named action, so selection
+                    // does not depend on knowing the gesture.
+                    onLongClickLabel = stringResource(
+                        if (isSelected) R.string.gallery_deselect else R.string.gallery_select
+                    ),
                     onClick = {
                         if (isSelectionMode) onToggleSelection() else onPhotoClick()
                     },
@@ -1539,6 +1584,7 @@ private fun PhotoGridItem(
                         if (isSelectionMode) onToggleSelection() else onEnterSelectionMode()
                     }
                 )
+                .semantics { if (isSelectionMode) selected = isSelected }
         ) {
             AsyncImage(
                 model = coil.request.ImageRequest.Builder(context)
@@ -1554,19 +1600,31 @@ private fun PhotoGridItem(
         }
         if (!isSelectionMode) {
             if (hasGps) {
-                Box(
+                // A text label as well as the icon, so the badge does not rely on colour.
+                Row(
                     modifier = Modifier
                         .padding(4.dp)
-                        .size(20.dp)
+                        .heightIn(min = 20.dp)
                         .background(MaterialTheme.colorScheme.tertiary, CircleShape)
-                        .align(Alignment.BottomStart),
-                    contentAlignment = Alignment.Center
+                        .padding(start = 4.dp, end = 6.dp)
+                        .align(Alignment.BottomStart)
+                        .semantics(mergeDescendants = true) {},
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         Icons.Filled.LocationOn,
-                        contentDescription = "Has GPS",
-                        tint = Color.White,
+                        contentDescription = stringResource(R.string.gps_badge_desc),
+                        tint = MaterialTheme.colorScheme.onTertiary,
                         modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        stringResource(R.string.gps_badge),
+                        color = MaterialTheme.colorScheme.onTertiary,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .padding(start = 2.dp)
+                            .clearAndSetSemantics {}
                     )
                 }
             }
@@ -1583,7 +1641,7 @@ private fun PhotoGridItem(
             ) {
                 Icon(
                     imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                    contentDescription = if (isFavorite) "Unfavorite" else "Favorite",
+                    contentDescription = stringResource(if (isFavorite) R.string.unfavorite else R.string.favorite),
                     tint = if (isFavorite) MaterialTheme.colorScheme.error else Color.White.copy(alpha = 0.8f),
                     modifier = Modifier.size(20.dp)
                 )
@@ -1600,7 +1658,7 @@ private fun PhotoGridItem(
             ) {
                 Icon(
                     Icons.Filled.Check,
-                    contentDescription = "Selected",
+                    contentDescription = stringResource(R.string.gallery_selected),
                     tint = Color.White,
                     modifier = Modifier.size(16.dp)
                 )
@@ -1639,16 +1697,16 @@ private fun DeleteConfirmDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Delete $selectedCount photos?") },
-        text = { Text("This cannot be undone. Photos will be permanently deleted.") },
+        title = { Text(pluralStringResource(R.plurals.gallery_delete_title, selectedCount, selectedCount)) },
+        text = { Text(stringResource(R.string.gallery_delete_text)) },
         confirmButton = {
             Button(onClick = onConfirm) {
-                Text("Delete")
+                Text(stringResource(R.string.delete))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(stringResource(R.string.cancel))
             }
         }
     )
@@ -1671,7 +1729,7 @@ private fun AlbumGrid(
     }
 
     if (albums.isEmpty()) {
-        EmptyState(message = "No albums found", onRetry = {})
+        EmptyState(message = stringResource(R.string.gallery_no_albums), onRetry = {})
         return
     }
 
@@ -1718,14 +1776,14 @@ private fun AlbumGridItem(
             )
             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
                 Text(
-                    text = album.bucketDisplayName ?: "Unknown",
+                    text = album.bucketDisplayName ?: stringResource(R.string.unknown_album),
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "${album.photoCount} photos",
+                    text = pluralStringResource(R.plurals.photo_count, album.photoCount, album.photoCount),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1741,9 +1799,9 @@ private fun PermissionPrompt(onRequest: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Text("Photo access required", style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.gallery_permission_title), style = MaterialTheme.typography.titleMedium)
         Button(onClick = onRequest, modifier = Modifier.padding(top = 16.dp)) {
-            Text("Grant Permission")
+            Text(stringResource(R.string.gallery_grant_permission))
         }
     }
 }
@@ -1757,7 +1815,7 @@ private fun EmptyState(message: String, onRetry: () -> Unit) {
     ) {
         Text(message, style = MaterialTheme.typography.bodyMedium)
         Button(onClick = onRetry, modifier = Modifier.padding(top = 16.dp)) {
-            Text("Retry")
+            Text(stringResource(R.string.retry))
         }
     }
 }

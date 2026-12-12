@@ -104,7 +104,7 @@ class PhotoRepository(
             id = UUID.randomUUID().toString(),
             originalName = photo.displayName,
             exportedName = exportedName,
-            stripMode = if (mode == StripMode.ALL) "All Metadata" else "GPS Only",
+            stripMode = if (mode == StripMode.ALL) ExportLogEntry.MODE_ALL else ExportLogEntry.MODE_GPS,
             timestamp = System.currentTimeMillis(),
             mimeType = photo.mimeType
         ))

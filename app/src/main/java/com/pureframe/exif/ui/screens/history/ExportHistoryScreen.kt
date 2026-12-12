@@ -1,5 +1,6 @@
 package com.pureframe.exif.ui.screens.history
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,9 +40,7 @@ import com.pureframe.exif.R
 import com.pureframe.exif.data.model.ExportLogEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -57,7 +56,13 @@ fun ExportHistoryScreen(
         logs = repository.getExportLogs()
     }
 
-    val dateFormat = remember { SimpleDateFormat("MMM dd, yyyy • HH:mm", Locale.getDefault()) }
+    // System formats follow the device language and its 12/24-hour setting.
+    val dateFormat = remember { DateFormat.getMediumDateFormat(context) }
+    val timeFormat = remember { DateFormat.getTimeFormat(context) }
+    val formatTime = { millis: Long ->
+        val date = Date(millis)
+        "${dateFormat.format(date)} • ${timeFormat.format(date)}"
+    }
 
     Scaffold(
         topBar = {
@@ -107,7 +112,7 @@ fun ExportHistoryScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(logs) { entry ->
-                    HistoryCard(entry, dateFormat)
+                    HistoryCard(entry, formatTime)
                 }
             }
         }
@@ -117,7 +122,7 @@ fun ExportHistoryScreen(
 @Composable
 private fun HistoryCard(
     entry: ExportLogEntry,
-    dateFormat: SimpleDateFormat
+    formatTime: (Long) -> String
 ) {
     Card(
         modifier = Modifier
@@ -135,13 +140,14 @@ private fun HistoryCard(
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.weight(1f)
                 )
-                val stripColor = when (entry.stripMode) {
-                    "All Metadata" -> MaterialTheme.colorScheme.primary
-                    "GPS Only" -> MaterialTheme.colorScheme.tertiary
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                // The log stores fixed English values, shown here in the current language.
+                val (stripLabel, stripColor) = when (entry.stripMode) {
+                    ExportLogEntry.MODE_ALL -> stringResource(R.string.history_mode_all) to MaterialTheme.colorScheme.primary
+                    ExportLogEntry.MODE_GPS -> stringResource(R.string.history_mode_gps) to MaterialTheme.colorScheme.tertiary
+                    else -> entry.stripMode to MaterialTheme.colorScheme.onSurfaceVariant
                 }
                 Text(
-                    text = entry.stripMode,
+                    text = stripLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = stripColor
                 )
@@ -154,7 +160,7 @@ private fun HistoryCard(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = dateFormat.format(Date(entry.timestamp)),
+                text = formatTime(entry.timestamp),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

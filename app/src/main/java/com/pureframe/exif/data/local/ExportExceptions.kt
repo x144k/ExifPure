@@ -1,5 +1,8 @@
 package com.pureframe.exif.data.local
 
+import androidx.annotation.StringRes
+import com.pureframe.exif.R
+import com.pureframe.exif.data.model.StripMode
 import java.io.EOFException
 
 /**
@@ -32,31 +35,46 @@ class SourceUnreadableException(message: String = "Cannot read source image") : 
 /** Thrown when MediaStore refuses to create or open the clean copy. */
 class StorageWriteException(message: String) : Exception(message)
 
+/** Where an export started; it decides which advice an error message gives. */
+enum class ExportOrigin {
+    /** The photo screen, which has its own strip mode picker. */
+    PHOTO,
+    /** Gallery batch export; it uses the default mode from Settings. */
+    GALLERY,
+    /** Another app shared the image in; the default mode from Settings applies here too. */
+    SHARE
+}
+
 /**
  * Maps export failures to one set of user-facing messages, so the gallery,
  * detail and share flows report the same failure the same way.
  */
 object ExportErrors {
-    const val TOO_LARGE = "Image exceeds 200 MB size limit"
-    const val GPS_UNSAFE = "Can't safely remove only GPS from this image. Use Remove All Metadata."
-    const val VERIFICATION = "Export stopped: the clean copy still contained metadata"
-    const val UNREADABLE = "Unable to read this image"
-    const val STORAGE = "Unable to save to device storage"
-    const val CORRUPTED = "Unsupported or corrupted image"
-    const val NO_MEMORY = "Not enough memory to convert this image"
-    const val ACCESS_DENIED = "Access denied by the sharing app"
-    const val GENERIC = "Export failed"
-
-    fun userMessage(error: Throwable?): String = when (error) {
-        null -> GENERIC
-        is ImageTooLargeException -> TOO_LARGE
-        is GpsStripUnsafeException -> GPS_UNSAFE
-        is ExportVerificationException -> VERIFICATION
-        is SourceUnreadableException -> UNREADABLE
-        is NotEnoughMemoryException -> NO_MEMORY
-        is StorageWriteException -> STORAGE
-        is SecurityException -> ACCESS_DENIED
-        is IllegalArgumentException, is IllegalStateException, is EOFException -> CORRUPTED
-        else -> GENERIC
+    @StringRes
+    fun userMessage(error: Throwable?, mode: StripMode, origin: ExportOrigin): Int {
+        // Only the photo screen can switch modes on the spot; elsewhere the
+        // advice has to point at the default in Settings.
+        val canPickMode = origin == ExportOrigin.PHOTO
+        return when (error) {
+            null -> R.string.export_failed
+            is ImageTooLargeException -> R.string.export_error_too_large
+            is GpsStripUnsafeException ->
+                if (canPickMode) R.string.export_error_gps_unsafe else R.string.export_error_gps_unsafe_default
+            // GPS Only keeps EXIF, where a leftover can hide; All Metadata drops it.
+            is ExportVerificationException -> when {
+                mode != StripMode.GPS_ONLY -> R.string.export_error_verification
+                canPickMode -> R.string.export_error_verification_gps
+                else -> R.string.export_error_verification_gps_default
+            }
+            is SourceUnreadableException -> R.string.export_error_unreadable
+            is NotEnoughMemoryException -> R.string.export_error_no_memory
+            is StorageWriteException -> R.string.export_error_storage
+            // Shared images are read through the other app's provider; everything
+            // else comes from MediaStore.
+            is SecurityException ->
+                if (origin == ExportOrigin.SHARE) R.string.export_error_access_share else R.string.export_error_access
+            is IllegalArgumentException, is IllegalStateException, is EOFException -> R.string.export_error_corrupted
+            else -> R.string.export_failed
+        }
     }
 }

@@ -2,6 +2,7 @@ package com.pureframe.exif.ui.screens.share
 
 import android.content.Intent
 import android.net.Uri
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -40,9 +41,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pureframe.exif.ExifPureApplication
+import com.pureframe.exif.R
+import com.pureframe.exif.ui.UiText
+import com.pureframe.exif.ui.asString
 
 
 @Composable
@@ -52,7 +63,8 @@ fun ShareProcessingScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var shareError by rememberSaveable { mutableStateOf<String?>(null) }
+    val resources = LocalResources.current
+    var shareError by rememberSaveable { mutableStateOf<Int?>(null) }
 
     // Only auto-start when the ViewModel is truly idle. After a config
     // change the state may already be Success or Error; re-firing would
@@ -69,6 +81,16 @@ fun ShareProcessingScreen(
             .background(Color.Black.copy(alpha = 0.6f)),
         contentAlignment = Alignment.Center
     ) {
+        val status = when (val state = uiState) {
+            is ShareUiState.Success -> resultTitle(state.results)
+            // The catch-all error already says "Processing failed"; do not read it twice.
+            is ShareUiState.Error -> if (state.message == UiText.Res(R.string.share_processing_failed)) {
+                stringResource(R.string.share_processing_failed)
+            } else {
+                stringResource(R.string.share_failed_status, state.message.asString())
+            }
+            else -> stringResource(R.string.share_processing)
+        }
         Card(
             modifier = Modifier
                 .fillMaxWidth(0.9f)
@@ -78,6 +100,18 @@ fun ShareProcessingScreen(
                 containerColor = MaterialTheme.colorScheme.surface
             )
         ) {
+            // TalkBack reads the outcome from this small node: it stays while the
+            // content below is swapped, so its text changing fires the live region.
+            // A live region on the new content would never fire, and one on the card
+            // itself would hide the card's text.
+            Box(
+                Modifier
+                    .size(1.dp)
+                    .semantics {
+                        liveRegion = LiveRegionMode.Polite
+                        contentDescription = status
+                    }
+            )
             AnimatedContent(
                 targetState = uiState,
                 contentKey = { it::class.simpleName },
@@ -111,16 +145,16 @@ fun ShareProcessingScreen(
                                     }
                                 }
                                 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                val chooser = Intent.createChooser(intent, "Share clean copy").apply {
+                                val chooser = Intent.createChooser(intent, resources.getString(R.string.share_clean_copy)).apply {
                                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 }
                                 try {
                                     context.startActivity(chooser)
                                     (context.applicationContext as ExifPureApplication).container.systemDialogs.opening()
                                 } catch (_: android.content.ActivityNotFoundException) {
-                                    shareError = "No app available to share"
+                                    shareError = R.string.share_no_app
                                 } catch (e: Exception) {
-                                    shareError = "Unable to share right now"
+                                    shareError = R.string.share_unavailable
                                 }
                             },
                             onDone = {
@@ -131,7 +165,7 @@ fun ShareProcessingScreen(
                     }
                     is ShareUiState.Error -> {
                         ErrorContent(
-                            message = state.message,
+                            message = state.message.asString(),
                             onRetry = {
                                 shareError = null
                                 viewModel.startProcessing()
@@ -171,12 +205,12 @@ private fun ProcessingContent(current: Int, total: Int) {
         )
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = "Stripping metadata...",
+            text = stringResource(R.string.share_processing),
             style = MaterialTheme.typography.titleMedium
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Image $current of $total",
+            text = stringResource(R.string.share_progress, current, total),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -186,7 +220,7 @@ private fun ProcessingContent(current: Int, total: Int) {
 @Composable
 private fun SuccessContent(
     results: List<ShareResult>,
-    shareError: String?,
+    @StringRes shareError: Int?,
     onShare: (List<Uri>) -> Unit,
     onDone: () -> Unit
 ) {
@@ -202,28 +236,26 @@ private fun SuccessContent(
         Row(
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // Every image can fail, so the header icon follows the outcome.
+            val allFailed = successCount == 0
             Icon(
-                imageVector = Icons.Default.CheckCircle,
-                contentDescription = "Export succeeded",
-                tint = MaterialTheme.colorScheme.primary,
+                imageVector = if (allFailed) Icons.Default.Error else Icons.Default.CheckCircle,
+                contentDescription = stringResource(
+                    if (allFailed) R.string.export_failed else R.string.share_export_succeeded
+                ),
+                tint = if (allFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(28.dp)
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column {
                 val firstError = results.firstOrNull { !it.success }?.error
-                val title = when {
-                    successCount == 1 && failedCount == 0 -> "Clean copy saved"
-                    successCount == 0 && failedCount == 1 -> "Export failed"
-                    successCount > 0 && failedCount == 0 -> "$successCount clean copies saved"
-                    else -> "$successCount saved, $failedCount failed"
-                }
                 Text(
-                    text = title,
+                    text = resultTitle(results),
                     style = MaterialTheme.typography.titleMedium
                 )
                 if (failedCount > 0) {
                     Text(
-                        text = firstError ?: "Export failed",
+                        text = stringResource(firstError ?: R.string.export_failed),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )
@@ -249,12 +281,12 @@ private fun SuccessContent(
                 onClick = { onShare(cleanUris) },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Share clean copies")
+                Text(stringResource(R.string.share_clean_copies))
             }
             if (shareError != null) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = shareError,
+                    text = stringResource(shareError),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.fillMaxWidth()
@@ -267,8 +299,20 @@ private fun SuccessContent(
             onClick = onDone,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Done")
+            Text(stringResource(R.string.done))
         }
+    }
+}
+
+@Composable
+private fun resultTitle(results: List<ShareResult>): String {
+    val successCount = results.count { it.success }
+    val failedCount = results.size - successCount
+    return when {
+        successCount == 1 && failedCount == 0 -> stringResource(R.string.export_saved)
+        successCount == 0 && failedCount == 1 -> stringResource(R.string.export_failed)
+        failedCount == 0 -> pluralStringResource(R.plurals.share_saved_count, successCount, successCount)
+        else -> pluralStringResource(R.plurals.share_saved_and_failed, failedCount, successCount, failedCount)
     }
 }
 
@@ -282,7 +326,9 @@ private fun ResultRow(result: ShareResult) {
     ) {
         Icon(
             imageVector = if (result.success) Icons.Default.CheckCircle else Icons.Default.Error,
-            contentDescription = if (result.success) "Export succeeded" else "Export failed",
+            contentDescription = stringResource(
+                if (result.success) R.string.share_export_succeeded else R.string.export_failed
+            ),
             tint = if (result.success) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
             modifier = Modifier.size(18.dp)
         )
@@ -311,13 +357,14 @@ private fun ErrorContent(
     ) {
         Icon(
             imageVector = Icons.Default.Error,
+            // The title below says the same, so the icon is not read out.
             contentDescription = null,
             tint = MaterialTheme.colorScheme.error,
             modifier = Modifier.size(48.dp)
         )
         Spacer(modifier = Modifier.height(12.dp))
         Text(
-            text = "Processing failed",
+            text = stringResource(R.string.share_processing_failed),
             style = MaterialTheme.typography.titleMedium
         )
         Spacer(modifier = Modifier.height(8.dp))
@@ -331,14 +378,14 @@ private fun ErrorContent(
             onClick = onRetry,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Retry")
+            Text(stringResource(R.string.retry))
         }
         Spacer(modifier = Modifier.height(8.dp))
         OutlinedButton(
             onClick = onCancel,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Cancel")
+            Text(stringResource(R.string.cancel))
         }
     }
 }

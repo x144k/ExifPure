@@ -34,9 +34,11 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pureframe.exif.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -170,7 +172,12 @@ fun SplashFlareScreen(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .clickable(interactionSource = skipInteraction, indication = null, onClick = onFinished)
+            .clickable(
+                interactionSource = skipInteraction,
+                indication = null,
+                onClickLabel = stringResource(R.string.splash_skip),
+                onClick = onFinished
+            )
             .background(
                 Brush.verticalGradient(
                     colors = listOf(tealDark, tealMid, tealLight)
@@ -243,7 +250,7 @@ fun SplashFlareScreen(
                     )
 
                     Text(
-                        text = "EXIF Pure",
+                        text = stringResource(R.string.app_name),
                         color = Color.White,
                         fontSize = 36.sp,
                         fontWeight = FontWeight.Light,
@@ -254,7 +261,7 @@ fun SplashFlareScreen(
                     )
 
                     Text(
-                        text = "Your photos. Your privacy.",
+                        text = stringResource(R.string.splash_tagline),
                         color = Color.White.copy(alpha = 0.85f),
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Normal,
@@ -335,7 +342,7 @@ fun SplashFlareScreen(
                     )
 
                     Text(
-                        text = "EXIF Pure",
+                        text = stringResource(R.string.app_name),
                         color = Color.White,
                         fontSize = 36.sp,
                         fontWeight = FontWeight.Light,
@@ -346,7 +353,7 @@ fun SplashFlareScreen(
                     )
 
                     Text(
-                        text = "Your photos. Your privacy.",
+                        text = stringResource(R.string.splash_tagline),
                         color = Color.White.copy(alpha = 0.85f),
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Normal,

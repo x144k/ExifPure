@@ -10,6 +10,7 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.annotation.StringRes
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -149,7 +150,7 @@ class ShareActivity : androidx.fragment.app.FragmentActivity() {
                             silentResultHandled = true
                             Toast.makeText(
                                 this@ShareActivity,
-                                state.message,
+                                state.message.asString(resources),
                                 Toast.LENGTH_SHORT
                             ).show()
                             if (!isFinishing) finish()
@@ -167,9 +168,9 @@ class ShareActivity : androidx.fragment.app.FragmentActivity() {
         }
     }
 
-    /** [error] is already a user-facing message from [com.pureframe.exif.data.local.ExportErrors]. */
-    private fun resolveErrorMessage(error: String?): String =
-        if (error.isNullOrEmpty()) getString(R.string.share_error_generic) else error
+    /** [error] is a message from [com.pureframe.exif.data.local.ExportErrors], or null when none was given. */
+    private fun resolveErrorMessage(@StringRes error: Int?): String =
+        getString(error ?: R.string.share_error_generic)
 
     private fun showShareUi(viewModel: ShareViewModel, container: AppContainer) {
         setContent {

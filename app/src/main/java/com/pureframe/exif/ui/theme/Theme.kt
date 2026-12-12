@@ -41,8 +41,9 @@ private val DarkColors = darkColorScheme(
     onPrimaryContainer = TealContainer,
     secondary = TealPrimary,
     onSecondary = Color.White,
-    tertiary = TealLight,
-    onTertiary = Color(0xFF003C3F),
+    // Light enough for small text on it, such as the gallery GPS badge.
+    tertiary = TealContainer,
+    onTertiary = OnTealContainer,
     errorContainer = Color(0xFF93000A),
     onErrorContainer = Color(0xFFFFDAD6),
     background = Color(0xFF191C1D),

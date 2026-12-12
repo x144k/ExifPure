@@ -38,6 +38,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -141,6 +144,7 @@ fun ImageViewerScreen(
         return Offset(o.x.coerceIn(-maxX, maxX), o.y.coerceIn(-maxY, maxY))
     }
 
+    val zoomLabel = stringResource(R.string.viewer_zoom)
     val transformState = rememberTransformableState { zoomChange, panChange, _ ->
         // A pinch takes over from a double-tap animation still running.
         zoomAnimation?.cancel()
@@ -200,7 +204,16 @@ fun ImageViewerScreen(
                             translationX = offset.x
                             translationY = offset.y
                         }
-                        .transformable(state = transformState),
+                        .transformable(state = transformState)
+                        // Pinch and double tap have no TalkBack equivalent; this action does
+                        // what a double tap does.
+                        .semantics {
+                            if (imageState is AsyncImagePainter.State.Success) {
+                                customActions = listOf(
+                                    CustomAccessibilityAction(zoomLabel) { toggleZoom(); true }
+                                )
+                            }
+                        },
                     contentScale = ContentScale.Fit,
                     onState = { imageState = it }
                 )
