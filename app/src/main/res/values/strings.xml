@@ -102,6 +102,11 @@
     <string name="unfavorite">Unfavorite</string>
     <string name="not_available">Not available</string>
     <string name="unknown_album">Unknown album</string>
+    <!-- Compass letters after coordinates, as in 37.77508° N -->
+    <string name="location_north">N</string>
+    <string name="location_south">S</string>
+    <string name="location_east">E</string>
+    <string name="location_west">W</string>
     <string name="location_denied">Location stays hidden. You can allow it later in system settings.</string>
     <plurals name="photo_count">
         <item quantity="one">%d photo</item>

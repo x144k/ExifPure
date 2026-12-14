@@ -7,14 +7,10 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import com.pureframe.exif.data.model.DeleteResult
 import com.pureframe.exif.data.model.Photo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-
-sealed class DeleteResult {
-    data class Success(val count: Int) : DeleteResult()
-    data class NeedsConsent(val pendingIntent: PendingIntent) : DeleteResult()
-}
 
 class MediaStoreDataSourceImpl(private val resolver: ContentResolver) : MediaStoreDataSource {
 
@@ -126,11 +122,11 @@ class MediaStoreDataSourceImpl(private val resolver: ContentResolver) : MediaSto
                 } catch (e: android.app.RecoverableSecurityException) {
                     consentIntent = e.userAction.actionIntent
                     break
-                } catch (_: Exception) {
-                    // skip
+                } catch (_: RuntimeException) {
+                    // Refused or already gone: this photo stays out of the count.
                 }
             }
-            consentIntent?.let { DeleteResult.NeedsConsent(it) }
+            consentIntent?.let { DeleteResult.NeedsConsent(it, deleted) }
                 ?: DeleteResult.Success(deleted)
         } else {
             var deleted = 0
@@ -138,8 +134,8 @@ class MediaStoreDataSourceImpl(private val resolver: ContentResolver) : MediaSto
                 try {
                     val rows = resolver.delete(uri, null, null)
                     if (rows > 0) deleted++
-                } catch (_: Exception) {
-                    // skip
+                } catch (_: RuntimeException) {
+                    // Refused or already gone: this photo stays out of the count.
                 }
             }
             DeleteResult.Success(deleted)

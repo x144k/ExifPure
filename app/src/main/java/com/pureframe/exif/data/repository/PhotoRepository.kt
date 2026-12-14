@@ -2,19 +2,21 @@ package com.pureframe.exif.data.repository
 
 import android.net.Uri
 import android.util.Log
-import com.pureframe.exif.data.local.DeleteResult
 import com.pureframe.exif.data.local.EncryptedPreferenceStorage
 import com.pureframe.exif.data.local.ExifDataSource
 import com.pureframe.exif.data.local.MediaStoreDataSource
 import com.pureframe.exif.data.local.MetadataStripper
+import com.pureframe.exif.data.local.MetadataStripperImpl
 import com.pureframe.exif.data.local.PreferenceStorage
-import com.pureframe.exif.data.local.ExportResult
+import com.pureframe.exif.data.model.DeleteResult
 import com.pureframe.exif.data.model.ExifMetadata
 import com.pureframe.exif.data.model.ExportLogEntry
+import com.pureframe.exif.data.model.ExportResult
 import com.pureframe.exif.data.model.Photo
 import com.pureframe.exif.data.model.StripMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -30,6 +32,10 @@ class PhotoRepository(
     // Singleton dispatcher so the 4-way concurrency cap is respected across
     // multiple concurrent batchExport calls, not just within one invocation.
     private val exportDispatcher = Dispatchers.IO.limitedParallelism(4)
+
+    // Preference writes run one at a time in the order they were made, so two
+    // quick taps on the same setting cannot land out of order.
+    private val prefsWriter = Dispatchers.IO.limitedParallelism(1)
 
     suspend fun getPhotos(): List<Photo> = withContext(Dispatchers.IO) {
         mediaStore.getPhotos()
@@ -56,7 +62,8 @@ class PhotoRepository(
                     // Logging must not crash or break the export Result contract.
                     // Re-throw cancellation so callers can clean up properly.
                     if (e is CancellationException) throw e
-                    Log.w(TAG, "Export logging failed", e)
+                    // The class name only: messages can hold file names.
+                    Log.w(TAG, "Export logging failed: ${e.javaClass.simpleName}")
                 }
             }
             result
@@ -169,12 +176,55 @@ class PhotoRepository(
         prefs.gridSize
     }
 
-    suspend fun setSortOrder(order: String) = withContext(Dispatchers.IO) {
-        prefs.sortOrder = order
+    /** A cheap permission check, so it is fine to call while composing. */
+    fun hasLocationAccess(): Boolean = exif.hasLocationAccess()
+
+    // A write that has started finishes even when the screen that made it
+    // closes and cancels its scope, so a quick back press cannot drop it.
+    private suspend fun write(block: PreferenceStorage.() -> Unit) =
+        withContext(NonCancellable + prefsWriter) { prefs.block() }
+
+    suspend fun setSortOrder(order: String) = write { sortOrder = order }
+
+    suspend fun setGalleryViewMode(mode: String) = write { galleryViewMode = mode }
+
+    suspend fun setGridSize(size: String) = write { gridSize = size }
+
+    suspend fun setDefaultStripMode(mode: String) = write { defaultStripMode = mode }
+
+    suspend fun setHapticEnabled(enabled: Boolean) = write { hapticEnabled = enabled }
+
+    suspend fun setSilentShareEnabled(enabled: Boolean) = write { silentShareEnabled = enabled }
+
+    suspend fun setFallbackQuality(quality: Int) = write { fallbackQuality = quality }
+
+    /**
+     * Written at once on the caller's thread, unlike the other settings: the screen
+     * lock check that turns the lock off resumes MainActivity straight away, and its
+     * resume check must already see the new value. apply() keeps the disk write off
+     * the main thread.
+     */
+    fun setAppLockEnabled(enabled: Boolean) {
+        prefs.appLockEnabled = enabled
     }
 
-    suspend fun setGalleryViewMode(mode: String) = withContext(Dispatchers.IO) {
-        prefs.galleryViewMode = mode
+    suspend fun clearFavorites() = write { clearFavorites() }
+
+    /**
+     * Saves the export folder; an empty name means the default one. Returns the
+     * name saved, or null without saving when export would not use the name as
+     * typed (it would quietly fall back to the default folder).
+     */
+    suspend fun setOutputDirName(name: String): String? {
+        val checked = checkOutputDirName(name) ?: return null
+        write { outputDirName = checked }
+        return checked
+    }
+
+    /** The name [setOutputDirName] would save, or null if it would refuse it. */
+    fun checkOutputDirName(name: String): String? {
+        val trimmed = name.trim().ifEmpty { MetadataStripper.DEFAULT_OUTPUT_DIR }
+        return trimmed.takeIf { MetadataStripperImpl.sanitizeOutputDir(it) == it }
     }
 
     companion object {

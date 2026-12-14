@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import android.Manifest
 import android.os.Build
 import android.content.Intent
+import android.content.res.Resources
 import android.text.format.DateFormat
 import android.text.format.Formatter
 import android.util.Log
@@ -80,11 +81,11 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.pureframe.exif.ExifPureApplication
 import com.pureframe.exif.R
-import com.pureframe.exif.data.local.ExportErrors
-import com.pureframe.exif.data.local.ExportOrigin
-import com.pureframe.exif.data.local.ExportResult
 import com.pureframe.exif.data.local.stripper.FallbackStripper
 import com.pureframe.exif.data.model.ExifMetadata
+import com.pureframe.exif.data.model.ExportErrors
+import com.pureframe.exif.data.model.ExportOrigin
+import com.pureframe.exif.data.model.ExportResult
 import com.pureframe.exif.data.model.Photo
 import com.pureframe.exif.data.model.StripMode
 import com.pureframe.exif.data.repository.PhotoRepository
@@ -98,7 +99,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.Date
 import java.util.Locale
@@ -712,7 +712,7 @@ private fun ExifCard(exif: ExifMetadata?, onAllowLocation: () -> Unit) {
 @Composable
 private fun LocationRow(exif: ExifMetadata, onAllowLocation: () -> Unit) {
     if (exif.hasLocation || !exif.locationHidden) {
-        ExifRow(stringResource(R.string.exif_gps), formatLocation(exif))
+        ExifRow(stringResource(R.string.exif_gps), formatLocation(exif, LocalResources.current))
         return
     }
     // Without ACCESS_MEDIA_LOCATION, Android hides location, so "none" would be a guess.
@@ -747,14 +747,17 @@ private fun LocationRow(exif: ExifMetadata, onAllowLocation: () -> Unit) {
     }
 }
 
-/** Formats decimal coordinates with hemisphere letters, for example "37.77508° N, 122.41933° W". */
-private fun formatLocation(exif: ExifMetadata): String? {
+/**
+ * Formats decimal coordinates with hemisphere letters, for example "37.77508° N, 122.41933° W".
+ * Numbers always use a dot, so the comma between them cannot be mistaken for a decimal mark.
+ */
+private fun formatLocation(exif: ExifMetadata, resources: Resources): String? {
     val lat = exif.latitude ?: return null
     val lon = exif.longitude ?: return null
     val text = String.format(
         Locale.US, "%.5f\u00B0 %s, %.5f\u00B0 %s",
-        kotlin.math.abs(lat), if (lat >= 0) "N" else "S",
-        kotlin.math.abs(lon), if (lon >= 0) "E" else "W"
+        kotlin.math.abs(lat), resources.getString(if (lat >= 0) R.string.location_north else R.string.location_south),
+        kotlin.math.abs(lon), resources.getString(if (lon >= 0) R.string.location_east else R.string.location_west)
     )
     val alt = exif.altitudeMeters ?: return text
     return text + String.format(Locale.US, " \u2022 %.0f m", alt)

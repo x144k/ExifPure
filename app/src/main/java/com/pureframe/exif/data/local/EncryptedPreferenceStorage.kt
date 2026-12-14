@@ -54,8 +54,10 @@ class EncryptedPreferenceStorage(context: Context) : PreferenceStorage {
         try {
             KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
                 .deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
-        } catch (_: Exception) {
-            // A missing or undeletable key is fine; open() creates a new one.
+        } catch (e: Exception) {
+            // A missing or undeletable key is fine; open() creates a new one. Kept
+            // broad on purpose: a crash here would come back on every start.
+            Log.w(TAG, "Old key not deleted (${e.javaClass.simpleName})")
         }
         return open(context)
     }
@@ -78,7 +80,7 @@ class EncryptedPreferenceStorage(context: Context) : PreferenceStorage {
         set(v) = prefs.edit().putString(KEY_THEME, v).apply()
 
     override var outputDirName: String
-        get() = prefs.getString(KEY_OUTPUT_DIR, "EXIFPure/Clean") ?: "EXIFPure/Clean"
+        get() = prefs.getString(KEY_OUTPUT_DIR, MetadataStripper.DEFAULT_OUTPUT_DIR) ?: MetadataStripper.DEFAULT_OUTPUT_DIR
         set(v) = prefs.edit().putString(KEY_OUTPUT_DIR, v).apply()
 
     override var defaultStripMode: String
@@ -105,7 +107,7 @@ class EncryptedPreferenceStorage(context: Context) : PreferenceStorage {
         get() = prefs.getBoolean(KEY_HAPTIC, true)
         set(v) = prefs.edit().putBoolean(KEY_HAPTIC, v).apply()
 
-    var silentShareEnabled: Boolean
+    override var silentShareEnabled: Boolean
         get() = prefs.getBoolean(KEY_SILENT_SHARE, false)
         set(v) = prefs.edit().putBoolean(KEY_SILENT_SHARE, v).apply()
 
@@ -139,7 +141,7 @@ class EncryptedPreferenceStorage(context: Context) : PreferenceStorage {
         prefs.edit().putStringSet(KEY_SELECTED_IDS, ids.map { it.toString() }.toSet()).commit()
     }
 
-    fun clearFavorites() {
+    override fun clearFavorites() {
         prefs.edit().remove(KEY_FAVORITES).apply()
     }
 
@@ -170,7 +172,9 @@ class EncryptedPreferenceStorage(context: Context) : PreferenceStorage {
                         timestamp = parts[4].toLong(),
                         mimeType = parts[5]
                     )
-                } catch (_: Exception) { null }
+                } catch (_: NumberFormatException) {
+                    null // a damaged entry is skipped, the rest of the history stays
+                }
             } else null
         }
     }
@@ -179,7 +183,7 @@ class EncryptedPreferenceStorage(context: Context) : PreferenceStorage {
         prefs.edit().remove(KEY_EXPORT_LOG).apply()
     }
 
-    var appLockEnabled: Boolean
+    override var appLockEnabled: Boolean
         get() = prefs.getBoolean(KEY_APP_LOCK, false)
         set(v) = prefs.edit().putBoolean(KEY_APP_LOCK, v).apply()
 

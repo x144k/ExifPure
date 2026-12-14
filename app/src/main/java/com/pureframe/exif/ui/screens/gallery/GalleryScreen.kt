@@ -116,11 +116,11 @@ import android.util.Log
 import coil.compose.AsyncImage
 import com.pureframe.exif.ExifPureApplication
 import com.pureframe.exif.R
-import com.pureframe.exif.data.local.ExifDataSourceImpl
-import com.pureframe.exif.data.local.ExportErrors
-import com.pureframe.exif.data.local.ExportOrigin
 import com.pureframe.exif.data.model.Album
+import com.pureframe.exif.data.model.DeleteResult
 import com.pureframe.exif.data.model.ExifSummary
+import com.pureframe.exif.data.model.ExportErrors
+import com.pureframe.exif.data.model.ExportOrigin
 import com.pureframe.exif.data.model.Photo
 import com.pureframe.exif.data.model.StripMode
 import com.pureframe.exif.data.repository.PhotoRepository
@@ -174,8 +174,12 @@ private const val GRID_LARGE = "large"
 private const val VIEW_PHOTOS = "photos"
 private const val VIEW_ALBUMS = "albums"
 
+/** Smallest album tile; covers are decoded at this size. */
+private val ALBUM_TILE_SIZE = 140.dp
+
 private const val UNKNOWN_BUCKET_ID = "unknown"
 
+// Logs name the exception class only: messages can hold file names.
 private const val TAG = "GalleryViewModel"
 
 // Saved-state keys for what the user was looking at, restored after process death.
@@ -184,6 +188,8 @@ private const val KEY_QUERY = "searchQuery"
 private const val KEY_FAVORITES_ONLY = "showFavoritesOnly"
 private const val KEY_WITH_EXIF = "filterWithExif"
 private const val KEY_HAS_GPS = "filterHasGps"
+private const val KEY_PENDING_DELETE = "pendingDeleteUris"
+private const val KEY_DELETED_SO_FAR = "deletedSoFar"
 
 class GalleryViewModel(
     private val repository: PhotoRepository,
@@ -419,7 +425,7 @@ class GalleryViewModel(
                 throw e
             } catch (e: Exception) {
                 _error.value = R.string.gallery_load_failed
-                Log.e(TAG, "Failed to load photos", e)
+                Log.e(TAG, "Failed to load photos: ${e.javaClass.simpleName}")
             } finally {
                 _isLoading.value = false
             }
@@ -457,7 +463,7 @@ class GalleryViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Failed to persist sort order", e)
+                Log.w(TAG, "Failed to persist sort order: ${e.javaClass.simpleName}")
             }
         }
     }
@@ -475,7 +481,7 @@ class GalleryViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Failed to persist gallery view mode", e)
+                Log.w(TAG, "Failed to persist gallery view mode: ${e.javaClass.simpleName}")
             }
         }
     }
@@ -507,7 +513,7 @@ class GalleryViewModel(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Log.w(TAG, "Failed to toggle favorite", e)
+                    Log.w(TAG, "Failed to toggle favorite: ${e.javaClass.simpleName}")
                     _favoriteIds.value = previous
                 }
             }
@@ -552,7 +558,7 @@ class GalleryViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to load $name", e)
+            Log.w(TAG, "Failed to load $name: ${e.javaClass.simpleName}")
             if (setError) _error.value = R.string.gallery_prefs_failed
         }
     }
@@ -568,11 +574,18 @@ class GalleryViewModel(
         if (_filterWithExif.value) ensureExifCache()
     }
 
-    /** Toggles the "Has GPS" filter. Triggers lazy scan if cache is empty. */
-    fun toggleFilterHasGps() {
-        _filterHasGps.value = !_filterHasGps.value
-        if (_filterHasGps.value) ensureExifCache()
+    /**
+     * Turns the "Has GPS" filter on or off and returns whether it changed. Taking
+     * the target value means a double tap sets it twice instead of undoing itself.
+     */
+    fun setFilterHasGps(enabled: Boolean): Boolean {
+        if (_filterHasGps.value == enabled) return false
+        _filterHasGps.value = enabled
+        if (enabled) ensureExifCache()
+        return true
     }
+
+    fun hasLocationAccess(): Boolean = repository.hasLocationAccess()
 
     /**
      * Ensures the EXIF cache is populated.
@@ -713,28 +726,40 @@ class GalleryViewModel(
             try {
                 val photos = _photos.value.filter { it.id in _selectedIds.value }
                 val uris = photos.map { it.uri }
-                savedStateHandle["pendingDeleteUris"] = ArrayList(uris)
+                savedStateHandle[KEY_PENDING_DELETE] = ArrayList(uris)
                 when (val result = repository.deletePhotos(photos)) {
-                    is com.pureframe.exif.data.local.DeleteResult.Success -> {
-                        savedStateHandle["pendingDeleteUris"] = null
+                    is DeleteResult.Success -> {
+                        savedStateHandle[KEY_PENDING_DELETE] = null
                         _batchResult.value = UiText.Plural(R.plurals.gallery_deleted_count, result.count)
                         clearSelection()
                         refresh()
                     }
-                    is com.pureframe.exif.data.local.DeleteResult.NeedsConsent -> {
+                    is DeleteResult.NeedsConsent -> {
+                        savedStateHandle[KEY_DELETED_SO_FAR] = result.deleted
                         _deleteConsentIntent.value = result.pendingIntent
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                savedStateHandle["pendingDeleteUris"] = null
+                savedStateHandle[KEY_PENDING_DELETE] = null
                 _batchResult.value = UiText.Res(R.string.gallery_delete_failed)
-                Log.e(TAG, "Delete failed", e)
+                Log.e(TAG, "Delete failed: ${e.javaClass.simpleName}")
             } finally {
                 _deleteProgress.value = false
             }
         }
+    }
+
+    /** Ends a delete that could not finish, still reporting the photos already gone. */
+    private fun stopDeleting(deletedBefore: Int) {
+        _batchResult.value = if (deletedBefore > 0) {
+            UiText.Plural(R.plurals.gallery_deleted_count, deletedBefore)
+        } else {
+            UiText.Res(R.string.gallery_delete_failed)
+        }
+        clearSelection()
+        if (deletedBefore > 0) refresh()
     }
 
     fun consumeDeleteConsentIntent() {
@@ -751,9 +776,9 @@ class GalleryViewModel(
         viewModelScope.launch {
             _deleteProgress.value = true
             try {
-                val uris = savedStateHandle.get<ArrayList<android.net.Uri>>("pendingDeleteUris")
+                val uris = savedStateHandle.get<ArrayList<android.net.Uri>>(KEY_PENDING_DELETE)
                     ?: emptyList()
-                savedStateHandle["pendingDeleteUris"] = null
+                savedStateHandle[KEY_PENDING_DELETE] = null
                 if (uris.isEmpty()) return@launch
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -765,29 +790,43 @@ class GalleryViewModel(
                     clearSelection()
                     refresh()
                 } else {
+                    // Android 10 asks about one protected photo at a time, so a
+                    // delete of several can need a dialog per photo.
+                    val deletedBefore = savedStateHandle.get<Int>(KEY_DELETED_SO_FAR) ?: 0
+                    savedStateHandle[KEY_DELETED_SO_FAR] = null
                     if (resultCode != android.app.Activity.RESULT_OK) {
-                        _batchResult.value = UiText.Res(R.string.gallery_delete_cancelled)
+                        _batchResult.value = if (deletedBefore > 0) {
+                            UiText.Plural(R.plurals.gallery_deleted_count, deletedBefore)
+                        } else {
+                            UiText.Res(R.string.gallery_delete_cancelled)
+                        }
                         clearSelection()
+                        if (deletedBefore > 0) refresh()
                         return@launch
                     }
                     try {
                         when (val result = repository.deletePhotosByUri(uris)) {
-                            is com.pureframe.exif.data.local.DeleteResult.Success -> {
-                                _batchResult.value = UiText.Plural(R.plurals.gallery_deleted_count, result.count)
+                            is DeleteResult.Success -> {
+                                _batchResult.value = UiText.Plural(R.plurals.gallery_deleted_count, deletedBefore + result.count)
                                 clearSelection()
                                 refresh()
                             }
-                            else -> {
-                                _batchResult.value = UiText.Res(R.string.gallery_delete_failed)
-                                clearSelection()
+                            // The next protected photo needs its own dialog. A round
+                            // that deleted nothing means the grant did not help, so
+                            // stop instead of asking forever.
+                            is DeleteResult.NeedsConsent -> if (result.deleted > 0) {
+                                savedStateHandle[KEY_PENDING_DELETE] = ArrayList(uris)
+                                savedStateHandle[KEY_DELETED_SO_FAR] = deletedBefore + result.deleted
+                                _deleteConsentIntent.value = result.pendingIntent
+                            } else {
+                                stopDeleting(deletedBefore)
                             }
                         }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        savedStateHandle["pendingDeleteUris"] = null
-                        _batchResult.value = UiText.Res(R.string.gallery_delete_failed)
-                        Log.e(TAG, "Retry delete failed", e)
+                        stopDeleting(deletedBefore)
+                        Log.e(TAG, "Retry delete failed: ${e.javaClass.simpleName}")
                     }
                 }
             } finally {
@@ -832,7 +871,7 @@ class GalleryViewModel(
                 throw e
             } catch (e: Exception) {
                 _batchResult.value = UiText.Res(R.string.export_failed)
-                Log.e(TAG, "Batch export failed", e)
+                Log.e(TAG, "Batch export failed: ${e.javaClass.simpleName}")
             } finally {
                 _batchProgress.value = false
             }
@@ -927,10 +966,10 @@ fun GalleryScreen(
     // access turns on, wherever it was granted: here, on the photo detail screen
     // or in system settings. Saveable so a recreated activity still notices.
     var mediaLocationGranted by rememberSaveable {
-        mutableStateOf(ExifDataSourceImpl.hasMediaLocationPermission(context))
+        mutableStateOf(viewModel.hasLocationAccess())
     }
     fun syncMediaLocationAccess() {
-        val granted = ExifDataSourceImpl.hasMediaLocationPermission(context)
+        val granted = viewModel.hasLocationAccess()
         if (granted && !mediaLocationGranted) viewModel.rescanExif()
         mediaLocationGranted = granted
     }
@@ -1020,8 +1059,10 @@ fun GalleryScreen(
                 systemDialogs.opening()
             } catch (_: ActivityNotFoundException) {
                 // No app can handle the share intent.
-            } catch (_: Exception) {
-                // Ignore other launch failures.
+            } catch (e: RuntimeException) {
+                // Too many items for one intent, or the chooser refused it; the
+                // copies are saved, only the share sheet is missing.
+                Log.w(TAG, "Share chooser failed: ${e.javaClass.simpleName}")
             } finally {
                 viewModel.consumeShareUris()
             }
@@ -1156,13 +1197,13 @@ fun GalleryScreen(
                         onToggleShowFavoritesOnly = { viewModel.toggleShowFavoritesOnly() },
                         onToggleFilterWithExif = { viewModel.toggleFilterWithExif() },
                         onToggleFilterHasGps = {
-                            if (!filterHasGps && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                                !ExifDataSourceImpl.hasMediaLocationPermission(context)
+                            val enable = !filterHasGps
+                            if (viewModel.setFilterHasGps(enable) && enable &&
+                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !viewModel.hasLocationAccess()
                             ) {
                                 mediaLocationLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
                                 systemDialogs.opening()
                             }
-                            viewModel.toggleFilterHasGps()
                         }
                     )
                 }
@@ -1720,7 +1761,7 @@ private fun AlbumGrid(
 ) {
     if (isLoading && albums.isEmpty()) {
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 140.dp),
+            columns = GridCells.Adaptive(minSize = ALBUM_TILE_SIZE),
             contentPadding = PaddingValues(8.dp)
         ) {
             items(12) { ShimmerBox() }
@@ -1734,7 +1775,7 @@ private fun AlbumGrid(
     }
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 140.dp),
+        columns = GridCells.Adaptive(minSize = ALBUM_TILE_SIZE),
         contentPadding = PaddingValues(8.dp)
     ) {
         items(albums, key = { it.bucketId }) { album ->
@@ -1750,7 +1791,7 @@ private fun AlbumGridItem(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
-    val coverPx = with(density) { 140.dp.roundToPx() }
+    val coverPx = with(density) { ALBUM_TILE_SIZE.roundToPx() }
     Card(
         onClick = onClick,
         modifier = Modifier

@@ -11,7 +11,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -26,6 +25,7 @@ import com.pureframe.exif.ui.screens.gallery.GalleryScreen
 import com.pureframe.exif.ui.screens.detail.DetailScreen
 import com.pureframe.exif.ui.screens.history.ExportHistoryScreen
 import com.pureframe.exif.ui.screens.lock.AppLockScreen
+import com.pureframe.exif.ui.screens.lock.SystemDialogGrace
 import com.pureframe.exif.ui.screens.settings.SettingsScreen
 import com.pureframe.exif.ui.screens.splash.SplashFlareScreen
 import com.pureframe.exif.ui.screens.viewer.ImageViewerScreen
@@ -103,7 +103,7 @@ class MainActivity : FragmentActivity() {
                                     val goneFor = System.currentTimeMillis() - lastPauseTime
                                     val ownDialog = container.systemDialogs.consume(lastPauseTime)
                                     if (wasBackgrounded && lastPauseTime >= 0 && container.prefs.appLockEnabled &&
-                                        goneFor > 2000 && !ownDialog
+                                        goneFor > SystemDialogGrace.LOCK_AFTER_MS && !ownDialog
                                     ) {
                                         isLocked = true
                                     }

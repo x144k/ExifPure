@@ -11,10 +11,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.pureframe.exif.R
-import com.pureframe.exif.data.local.ExportErrors
-import com.pureframe.exif.data.local.ExportOrigin
-import com.pureframe.exif.data.local.ImageTooLargeException
 import com.pureframe.exif.data.local.MetadataStripper
+import com.pureframe.exif.data.model.ExportErrors
+import com.pureframe.exif.data.model.ExportOrigin
+import com.pureframe.exif.data.model.ImageTooLargeException
 import com.pureframe.exif.data.model.Photo
 import com.pureframe.exif.data.repository.PhotoRepository
 import com.pureframe.exif.ui.UiText
@@ -93,14 +93,10 @@ class ShareViewModel(
                     val result = withContext(Dispatchers.IO) {
                         val photo = try {
                             // 10-second guard against slow or buggy ContentProviders.
-                            // Note: ContentResolver operations are blocking and do not
-                            // always respond to coroutine cancellation, so a provider
-                            // that truly hangs may still consume an I/O thread until
-                            // the underlying call returns. The timeout ensures the
-                            // coroutine itself never stays alive indefinitely.
                             // Provider calls block and ignore cancellation, so they run in a
                             // separate scope. On timeout the coroutine stops waiting and
-                            // abandons the call instead of hanging the share screen.
+                            // abandons the call instead of hanging the share screen; a
+                            // provider that truly hangs still holds its I/O thread.
                             val pending = providerScope.async { createPhotoFromUri(uri) }
                             try {
                                 withTimeout(PROVIDER_TIMEOUT_MS) { pending.await() }

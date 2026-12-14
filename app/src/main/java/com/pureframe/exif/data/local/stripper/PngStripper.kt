@@ -52,7 +52,7 @@ object PngStripper {
      * @param mode Which metadata to remove.
      * @throws IllegalArgumentException if the signature is wrong or a chunk exceeds the size limit.
      * @throws IllegalStateException if the data ends early.
-     * @throws com.pureframe.exif.data.local.GpsStripUnsafeException in GPS-only mode,
+     * @throws com.pureframe.exif.data.model.GpsStripUnsafeException in GPS-only mode,
      *         if the `eXIf` chunk cannot be scrubbed safely.
      */
     fun strip(input: InputStream, output: OutputStream, mode: StripMode = StripMode.ALL) {

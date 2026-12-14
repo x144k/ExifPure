@@ -1,6 +1,7 @@
 package com.pureframe.exif.data.local.stripper
 
-import com.pureframe.exif.data.local.GpsStripUnsafeException
+import com.pureframe.exif.data.model.GpsStripUnsafeException
+
 
 /**
  * Wipes the GPS IFD of a TIFF/EXIF structure in place.

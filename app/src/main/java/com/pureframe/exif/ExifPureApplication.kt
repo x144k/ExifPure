@@ -2,6 +2,7 @@ package com.pureframe.exif
 
 import android.app.Application
 import com.pureframe.exif.data.local.MetadataStripperImpl
+import com.pureframe.exif.data.local.stripper.FallbackStripper
 import com.pureframe.exif.di.AppContainer
 import java.io.File
 
@@ -23,7 +24,7 @@ class ExifPureApplication : Application() {
     private fun deleteStaleExportTempFiles() {
         Thread {
             val cutoff = System.currentTimeMillis() - STALE_TEMP_AGE_MS
-            val prefixes = listOf(MetadataStripperImpl.TEMP_PREFIX, FALLBACK_TEMP_PREFIX)
+            val prefixes = listOf(MetadataStripperImpl.TEMP_PREFIX, FallbackStripper.TEMP_PREFIX)
             cacheDir.listFiles()?.forEach { file: File ->
                 if (file.isFile && file.name.endsWith(".tmp") &&
                     prefixes.any { file.name.startsWith(it) } &&
@@ -41,6 +42,5 @@ class ExifPureApplication : Application() {
 
     private companion object {
         const val STALE_TEMP_AGE_MS = 10 * 60 * 1000L
-        const val FALLBACK_TEMP_PREFIX = "fallback"
     }
 }

@@ -10,9 +10,9 @@ import android.graphics.PorterDuff
 import android.net.Uri
 import android.os.Build
 import androidx.exifinterface.media.ExifInterface
-import com.pureframe.exif.data.local.ImageTooLargeException
 import com.pureframe.exif.data.local.MetadataStripper
-import com.pureframe.exif.data.local.NotEnoughMemoryException
+import com.pureframe.exif.data.model.ImageTooLargeException
+import com.pureframe.exif.data.model.NotEnoughMemoryException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -42,6 +42,9 @@ object FallbackStripper {
 
     private const val MAX_SAMPLE_SIZE = 1 shl 20
 
+    /** Prefix of the temp copy of the original; [com.pureframe.exif.ExifPureApplication] removes stale ones. */
+    const val TEMP_PREFIX = "fallback"
+
     /**
      * One re-encode at a time. Each can hold a few hundred MB of bitmaps, and
      * batch export runs several exports in parallel.
@@ -59,7 +62,7 @@ object FallbackStripper {
         format: OutputFormat = OutputFormat.JPEG
     ): Result {
         var downscaled = false
-        val temp = File.createTempFile("fallback", ".tmp")
+        val temp = File.createTempFile(TEMP_PREFIX, ".tmp")
         try {
             contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(temp).use { out ->
@@ -102,7 +105,10 @@ object FallbackStripper {
                         ExifInterface.ORIENTATION_NORMAL
                     )
                 } ?: ExifInterface.ORIENTATION_NORMAL
-            } catch (_: Exception) {
+            } catch (_: IOException) {
+                ExifInterface.ORIENTATION_NORMAL
+            } catch (_: RuntimeException) {
+                // Refused second open or a parser bug; orientation is not worth failing for.
                 ExifInterface.ORIENTATION_NORMAL
             }
 

@@ -1,6 +1,6 @@
 package com.pureframe.exif.data.local.stripper
 
-import com.pureframe.exif.data.local.GpsStripUnsafeException
+import com.pureframe.exif.data.model.GpsStripUnsafeException
 import com.pureframe.exif.data.model.StripMode
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals

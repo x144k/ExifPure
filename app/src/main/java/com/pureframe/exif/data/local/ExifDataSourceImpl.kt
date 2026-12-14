@@ -85,6 +85,8 @@ class ExifDataSourceImpl(private val context: Context) : ExifDataSource {
         )
     }
 
+    override fun hasLocationAccess(): Boolean = hasMediaLocationPermission(context)
+
     companion object {
         /** True when inspection can read unredacted location (always true below Android 10). */
         fun hasMediaLocationPermission(context: Context): Boolean =

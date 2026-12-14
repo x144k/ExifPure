@@ -3,6 +3,7 @@ package com.pureframe.exif.data.local
 import androidx.exifinterface.media.ExifInterface
 import com.pureframe.exif.data.local.stripper.MetadataScanner
 import com.pureframe.exif.data.local.stripper.OrientationExif
+import com.pureframe.exif.data.model.ExportVerificationException
 import com.pureframe.exif.data.model.StripMode
 import java.io.File
 import java.io.FileInputStream

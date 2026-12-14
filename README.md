@@ -72,7 +72,7 @@ The clean copy is always saved with the file extension and type of the data it c
 | `READ_MEDIA_IMAGES` (Android 13+) | Read photos from device storage |
 | `READ_MEDIA_VISUAL_USER_SELECTED` (Android 14+) | Partial photo access support |
 | `READ_EXTERNAL_STORAGE` (Android 12 and below) | Legacy storage read access |
-| `WRITE_EXTERNAL_STORAGE` (Android 9 and below) | Required for photo deletion on legacy storage |
+| `WRITE_EXTERNAL_STORAGE` (Android 9 and below) | Saving clean copies and deleting photos on older Android |
 | `ACCESS_MEDIA_LOCATION` (Android 10+) | Optional. Requested only when you tap **Allow** in the inspector's GPS row or turn on the **Has GPS** filter. Lets the inspector read location that Android otherwise hides. On Android 12+ exports still read a copy with location hidden where Android allows it. |
 | `USE_BIOMETRIC`, `USE_FINGERPRINT` | Optional; used only if app lock is enabled in Settings (added by the AndroidX Biometric library) |
 

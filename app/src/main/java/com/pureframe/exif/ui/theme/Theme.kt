@@ -1,7 +1,5 @@
 package com.pureframe.exif.ui.theme
 
-import androidx.compose.ui.graphics.Color
-
 import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -13,6 +11,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -56,6 +55,8 @@ private val DarkColors = darkColorScheme(
 fun ExifPureTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = true,
+    // Screens drawn on a dark scrim in light theme pass false to keep the icons light.
+    darkStatusBarIcons: Boolean = !darkTheme,
     content: @Composable () -> Unit
 ) {
     val colorScheme = when {
@@ -69,10 +70,10 @@ fun ExifPureTheme(
     val view = LocalView.current
     if (!view.isInEditMode) {
         // enableEdgeToEdge() keeps the status bar transparent; only the icon colour
-        // has to follow the app's own light or dark setting.
+        // has to follow the app's own light or dark setting (or the screen behind it).
         SideEffect {
             val window = (view.context as Activity).window
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
+            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = darkStatusBarIcons
         }
     }
 

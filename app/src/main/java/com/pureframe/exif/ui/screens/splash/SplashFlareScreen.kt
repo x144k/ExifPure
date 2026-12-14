@@ -1,6 +1,7 @@
 package com.pureframe.exif.ui.screens.splash
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,16 +39,31 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pureframe.exif.R
+import com.pureframe.exif.ui.theme.TealDark
+import com.pureframe.exif.ui.theme.TealLight
+import com.pureframe.exif.ui.theme.TealPrimary
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+// Card entrance timing in milliseconds; the cards start one after another.
+private const val CARD_MOVE_MS = 1200
+private const val CARD_FADE_IN_MS = 800
+private const val CARD_TILT_MS = 1400
+private const val CARD_STAGGER_MS = 250L
+
+// How long the finished splash stays up, and how long it takes to fade away.
+private const val HOLD_MS = 2500L
+private const val FADE_OUT_MS = 600
+
+// Shorter screens (landscape phones) stack a smaller card pile above the title.
+private val FULL_LAYOUT_MIN_HEIGHT = 550.dp
+private val CARD_PILE_SIZE = 260.dp
 
 @Composable
 fun SplashFlareScreen(
     onFinished: () -> Unit
 ) {
-    val tealDark = Color(0xFF0A5C5F)
-    val tealMid = Color(0xFF0D7377)
-    val tealLight = Color(0xFF14919B)
 
     val card1Scale = remember { Animatable(0.3f) }
     val card1Alpha = remember { Animatable(0f) }
@@ -78,36 +93,19 @@ fun SplashFlareScreen(
     val taglineAlpha = remember { Animatable(0f) }
 
     LaunchedEffect(Unit) {
-        launch {
-            launch { card1Scale.animateTo(1f, tween(1200, easing = FastOutSlowInEasing)) }
-            launch { card1Alpha.animateTo(1f, tween(800)) }
-            launch { card1Rotate.animateTo(-8f, tween(1400, easing = FastOutSlowInEasing)) }
-            launch { card1OffsetX.animateTo(0f, tween(1200, easing = FastOutSlowInEasing)) }
-            launch { card1OffsetY.animateTo(0f, tween(1200, easing = FastOutSlowInEasing)) }
-        }
+        enterCard(card1Scale, card1Alpha, card1Rotate, card1OffsetX, card1OffsetY, restingTilt = -8f)
 
-        delay(250)
+        delay(CARD_STAGGER_MS)
 
-        launch {
-            launch { card2Scale.animateTo(1f, tween(1200, easing = FastOutSlowInEasing)) }
-            launch { card2Alpha.animateTo(1f, tween(800)) }
-            launch { card2Rotate.animateTo(6f, tween(1400, easing = FastOutSlowInEasing)) }
-            launch { card2OffsetX.animateTo(0f, tween(1200, easing = FastOutSlowInEasing)) }
-            launch { card2OffsetY.animateTo(0f, tween(1200, easing = FastOutSlowInEasing)) }
-        }
+        enterCard(card2Scale, card2Alpha, card2Rotate, card2OffsetX, card2OffsetY, restingTilt = 6f)
 
-        delay(250)
+        delay(CARD_STAGGER_MS)
 
-        launch {
-            launch { card3Scale.animateTo(1f, tween(1200, easing = FastOutSlowInEasing)) }
-            launch { card3Alpha.animateTo(1f, tween(800)) }
-            launch { card3Rotate.animateTo(-4f, tween(1400, easing = FastOutSlowInEasing)) }
-            launch { card3OffsetX.animateTo(0f, tween(1200, easing = FastOutSlowInEasing)) }
-            launch { card3OffsetY.animateTo(0f, tween(1200, easing = FastOutSlowInEasing)) }
-        }
+        enterCard(card3Scale, card3Alpha, card3Rotate, card3OffsetX, card3OffsetY, restingTilt = -4f)
 
-        delay(1400)
+        delay(CARD_TILT_MS.toLong())
 
+        // Slightly different periods so the cards drift out of step.
         launch {
             float1.animateTo(
                 targetValue = 1f,
@@ -152,18 +150,18 @@ fun SplashFlareScreen(
             taglineAlpha.animateTo(1f, tween(700))
         }
 
-        delay(2500)
+        delay(HOLD_MS)
 
         launch {
-            card1Alpha.animateTo(0f, tween(600))
-            card2Alpha.animateTo(0f, tween(600))
-            card3Alpha.animateTo(0f, tween(600))
+            card1Alpha.animateTo(0f, tween(FADE_OUT_MS))
+            card2Alpha.animateTo(0f, tween(FADE_OUT_MS))
+            card3Alpha.animateTo(0f, tween(FADE_OUT_MS))
             textAlpha.animateTo(0f, tween(500))
             taglineAlpha.animateTo(0f, tween(500))
             dividerScale.animateTo(0f, tween(400))
         }
 
-        delay(600)
+        delay(FADE_OUT_MS.toLong())
         onFinished()
     }
 
@@ -180,17 +178,17 @@ fun SplashFlareScreen(
             )
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(tealDark, tealMid, tealLight)
+                    colors = listOf(TealDark, TealPrimary, TealLight)
                 )
             )
     ) {
-        if (maxHeight >= 550.dp) {
+        if (maxHeight >= FULL_LAYOUT_MIN_HEIGHT) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
-                    modifier = Modifier.size(260.dp),
+                    modifier = Modifier.size(CARD_PILE_SIZE),
                     contentAlignment = Alignment.Center
                 ) {
                     PhotoCard(
@@ -273,7 +271,7 @@ fun SplashFlareScreen(
                 }
             }
         } else {
-            val boxSize = (maxHeight * 0.45f).coerceAtMost(260.dp).coerceAtLeast(140.dp)
+            val boxSize = (maxHeight * 0.45f).coerceAtMost(CARD_PILE_SIZE).coerceAtLeast(140.dp)
 
             Column(
                 modifier = Modifier.fillMaxSize(),
@@ -415,4 +413,20 @@ private fun PhotoCard(
             )
         }
     }
+}
+
+/** Scales, fades and swings one card in from its start position to its resting tilt. */
+private fun CoroutineScope.enterCard(
+    scale: Animatable<Float, AnimationVector1D>,
+    alpha: Animatable<Float, AnimationVector1D>,
+    rotate: Animatable<Float, AnimationVector1D>,
+    offsetX: Animatable<Float, AnimationVector1D>,
+    offsetY: Animatable<Float, AnimationVector1D>,
+    restingTilt: Float
+) {
+    launch { scale.animateTo(1f, tween(CARD_MOVE_MS, easing = FastOutSlowInEasing)) }
+    launch { alpha.animateTo(1f, tween(CARD_FADE_IN_MS)) }
+    launch { rotate.animateTo(restingTilt, tween(CARD_TILT_MS, easing = FastOutSlowInEasing)) }
+    launch { offsetX.animateTo(0f, tween(CARD_MOVE_MS, easing = FastOutSlowInEasing)) }
+    launch { offsetY.animateTo(0f, tween(CARD_MOVE_MS, easing = FastOutSlowInEasing)) }
 }

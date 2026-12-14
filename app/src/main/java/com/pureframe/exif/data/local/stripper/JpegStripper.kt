@@ -56,7 +56,7 @@ object JpegStripper {
      * @param mode Which metadata to remove.
      * @throws IllegalArgumentException if the input does not start with SOI.
      * @throws IllegalStateException if the data ends early or a segment length is invalid.
-     * @throws com.pureframe.exif.data.local.GpsStripUnsafeException in GPS-only mode,
+     * @throws com.pureframe.exif.data.model.GpsStripUnsafeException in GPS-only mode,
      *         if the EXIF block cannot be scrubbed safely.
      */
     fun strip(input: InputStream, output: OutputStream, mode: StripMode = StripMode.ALL) {

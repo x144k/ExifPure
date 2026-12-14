@@ -1,7 +1,6 @@
-package com.pureframe.exif.data.local
+package com.pureframe.exif.data.model
 
 import com.pureframe.exif.R
-import com.pureframe.exif.data.model.StripMode
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.EOFException

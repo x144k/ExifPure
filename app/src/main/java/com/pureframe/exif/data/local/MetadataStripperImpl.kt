@@ -14,13 +14,18 @@ import com.pureframe.exif.data.local.stripper.ImageFormatSniffer
 import com.pureframe.exif.data.local.stripper.JpegStripper
 import com.pureframe.exif.data.local.stripper.OutputFormat
 import com.pureframe.exif.data.local.stripper.PngStripper
+import com.pureframe.exif.data.model.ExportResult
+import com.pureframe.exif.data.model.ImageTooLargeException
 import com.pureframe.exif.data.model.Photo
+import com.pureframe.exif.data.model.SourceUnreadableException
+import com.pureframe.exif.data.model.StorageWriteException
 import com.pureframe.exif.data.model.StripMode
 import com.pureframe.exif.util.FilenameGenerator
 import kotlinx.coroutines.CancellationException
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -62,7 +67,13 @@ class MetadataStripperImpl(
             val temp = File.createTempFile(TEMP_PREFIX, ".tmp")
             try {
                 val source = redactedSource(photo.uri)
-                val written = resolver.openInputStream(source)?.use { stream ->
+                // A photo deleted since the gallery loaded is "unreadable", not a generic failure.
+                val opened = try {
+                    resolver.openInputStream(source)
+                } catch (_: FileNotFoundException) {
+                    null
+                }
+                val written = opened?.use { stream ->
                     val input = BufferedInputStream(
                         LimitedInputStream(stream, MetadataStripper.MAX_EXPORT_BYTES),
                         64 * 1024
@@ -214,14 +225,14 @@ class MetadataStripperImpl(
 
         fun sanitizeOutputDir(dir: String): String {
             val trimmed = dir.trim()
-            if (trimmed.isEmpty()) return "EXIFPure/Clean"
-            if (trimmed.startsWith("/")) return "EXIFPure/Clean"
-            if (trimmed.contains("\\")) return "EXIFPure/Clean"
+            if (trimmed.isEmpty()) return MetadataStripper.DEFAULT_OUTPUT_DIR
+            if (trimmed.startsWith("/")) return MetadataStripper.DEFAULT_OUTPUT_DIR
+            if (trimmed.contains("\\")) return MetadataStripper.DEFAULT_OUTPUT_DIR
 
             val parts = trimmed.split("/")
-            if (parts.any { it.isEmpty() }) return "EXIFPure/Clean"
-            if (parts.any { it == "." || it == ".." }) return "EXIFPure/Clean"
-            if (parts.any { !SAFE_DIR_PATTERN.matches(it) }) return "EXIFPure/Clean"
+            if (parts.any { it.isEmpty() }) return MetadataStripper.DEFAULT_OUTPUT_DIR
+            if (parts.any { it == "." || it == ".." }) return MetadataStripper.DEFAULT_OUTPUT_DIR
+            if (parts.any { !SAFE_DIR_PATTERN.matches(it) }) return MetadataStripper.DEFAULT_OUTPUT_DIR
 
             return trimmed
         }

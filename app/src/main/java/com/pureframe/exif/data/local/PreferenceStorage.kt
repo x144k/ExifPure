@@ -16,10 +16,13 @@ interface PreferenceStorage {
     var gridSize: String
     var fallbackQuality: Int
     var hapticEnabled: Boolean
+    var silentShareEnabled: Boolean
+    var appLockEnabled: Boolean
 
     fun getFavoriteIds(): Set<Long>
     fun toggleFavorite(id: Long)
     fun isFavorite(id: Long): Boolean
+    fun clearFavorites()
 
     fun getSelectedIds(): Set<Long>
     fun setSelectedIds(ids: Set<Long>)

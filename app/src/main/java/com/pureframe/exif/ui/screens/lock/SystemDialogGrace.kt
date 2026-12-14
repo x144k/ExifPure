@@ -40,7 +40,10 @@ class SystemDialogGrace {
         return at >= 0 && pausedAt - at in 0..OPEN_WINDOW_MS
     }
 
-    private companion object {
-        const val OPEN_WINDOW_MS = 5_000L
+    companion object {
+        /** Away for longer than this (and not in an own dialog) locks the app. */
+        const val LOCK_AFTER_MS = 2_000L
+
+        private const val OPEN_WINDOW_MS = 5_000L
     }
 }

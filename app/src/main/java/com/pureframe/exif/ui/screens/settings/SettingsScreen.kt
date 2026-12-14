@@ -11,7 +11,6 @@ import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -41,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,7 +56,9 @@ import com.pureframe.exif.BuildConfig
 import com.pureframe.exif.ExifPureApplication
 import com.pureframe.exif.R
 import com.pureframe.exif.data.local.EncryptedPreferenceStorage
-import com.pureframe.exif.data.local.MetadataStripperImpl
+import com.pureframe.exif.data.repository.PhotoRepository
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,6 +70,15 @@ fun SettingsScreen(
     val resources = LocalResources.current
     val container = remember { (context.applicationContext as ExifPureApplication).container }
     val prefs = container.prefs
+    val repository = container.repository
+    val scope = rememberCoroutineScope()
+
+    // Writes go through the repository. Starting undispatched queues each one at
+    // the tap itself, so they keep their order and leaving the screen right away
+    // cannot drop one.
+    fun save(block: suspend PhotoRepository.() -> Unit) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { repository.block() }
+    }
 
     var theme by remember { mutableStateOf(prefs.themeMode) }
     var outputDir by remember { mutableStateOf(prefs.outputDirName) }
@@ -119,9 +130,9 @@ fun SettingsScreen(
                     Text(stringResource(R.string.settings_grid_size), style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(4.dp))
                     Column(Modifier.selectableGroup()) {
-                        ThemeRow(stringResource(R.string.grid_small), EncryptedPreferenceStorage.GRID_SMALL, gridSize) { gridSize = it; prefs.gridSize = it }
-                        ThemeRow(stringResource(R.string.grid_medium), EncryptedPreferenceStorage.GRID_MEDIUM, gridSize) { gridSize = it; prefs.gridSize = it }
-                        ThemeRow(stringResource(R.string.grid_large), EncryptedPreferenceStorage.GRID_LARGE, gridSize) { gridSize = it; prefs.gridSize = it }
+                        ThemeRow(stringResource(R.string.grid_small), EncryptedPreferenceStorage.GRID_SMALL, gridSize) { gridSize = it; save { setGridSize(it) } }
+                        ThemeRow(stringResource(R.string.grid_medium), EncryptedPreferenceStorage.GRID_MEDIUM, gridSize) { gridSize = it; save { setGridSize(it) } }
+                        ThemeRow(stringResource(R.string.grid_large), EncryptedPreferenceStorage.GRID_LARGE, gridSize) { gridSize = it; save { setGridSize(it) } }
                     }
 
                     Spacer(Modifier.height(16.dp))
@@ -129,11 +140,11 @@ fun SettingsScreen(
                     Text(stringResource(R.string.settings_sort_order), style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(4.dp))
                     Column(Modifier.selectableGroup()) {
-                        ThemeRow(stringResource(R.string.sort_date_added_desc), EncryptedPreferenceStorage.SORT_DATE_ADDED_DESC, sortOrder) { sortOrder = it; prefs.sortOrder = it }
-                        ThemeRow(stringResource(R.string.sort_date_added_asc), EncryptedPreferenceStorage.SORT_DATE_ADDED_ASC, sortOrder) { sortOrder = it; prefs.sortOrder = it }
-                        ThemeRow(stringResource(R.string.sort_name_asc), EncryptedPreferenceStorage.SORT_NAME_ASC, sortOrder) { sortOrder = it; prefs.sortOrder = it }
-                        ThemeRow(stringResource(R.string.sort_name_desc), EncryptedPreferenceStorage.SORT_NAME_DESC, sortOrder) { sortOrder = it; prefs.sortOrder = it }
-                        ThemeRow(stringResource(R.string.sort_size_desc), EncryptedPreferenceStorage.SORT_SIZE_DESC, sortOrder) { sortOrder = it; prefs.sortOrder = it }
+                        ThemeRow(stringResource(R.string.sort_date_added_desc), EncryptedPreferenceStorage.SORT_DATE_ADDED_DESC, sortOrder) { sortOrder = it; save { setSortOrder(it) } }
+                        ThemeRow(stringResource(R.string.sort_date_added_asc), EncryptedPreferenceStorage.SORT_DATE_ADDED_ASC, sortOrder) { sortOrder = it; save { setSortOrder(it) } }
+                        ThemeRow(stringResource(R.string.sort_name_asc), EncryptedPreferenceStorage.SORT_NAME_ASC, sortOrder) { sortOrder = it; save { setSortOrder(it) } }
+                        ThemeRow(stringResource(R.string.sort_name_desc), EncryptedPreferenceStorage.SORT_NAME_DESC, sortOrder) { sortOrder = it; save { setSortOrder(it) } }
+                        ThemeRow(stringResource(R.string.sort_size_desc), EncryptedPreferenceStorage.SORT_SIZE_DESC, sortOrder) { sortOrder = it; save { setSortOrder(it) } }
                     }
                 }
             }
@@ -147,7 +158,7 @@ fun SettingsScreen(
                         .toggleable(
                             value = haptic,
                             role = Role.Switch,
-                            onValueChange = { haptic = it; prefs.hapticEnabled = it }
+                            onValueChange = { haptic = it; save { setHapticEnabled(it) } }
                         )
                         .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -172,8 +183,8 @@ fun SettingsScreen(
                     Text(stringResource(R.string.settings_default_strip_desc), style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(4.dp))
                     Column(Modifier.selectableGroup()) {
-                        ThemeRow(stringResource(R.string.strip_all), EncryptedPreferenceStorage.STRIP_ALL, defaultStrip) { defaultStrip = it; prefs.defaultStripMode = it }
-                        ThemeRow(stringResource(R.string.strip_gps), EncryptedPreferenceStorage.STRIP_GPS, defaultStrip) { defaultStrip = it; prefs.defaultStripMode = it }
+                        ThemeRow(stringResource(R.string.strip_all), EncryptedPreferenceStorage.STRIP_ALL, defaultStrip) { defaultStrip = it; save { setDefaultStripMode(it) } }
+                        ThemeRow(stringResource(R.string.strip_gps), EncryptedPreferenceStorage.STRIP_GPS, defaultStrip) { defaultStrip = it; save { setDefaultStripMode(it) } }
                     }
 
                     Spacer(Modifier.height(16.dp))
@@ -184,7 +195,7 @@ fun SettingsScreen(
                             .toggleable(
                                 value = silentShare,
                                 role = Role.Switch,
-                                onValueChange = { silentShare = it; prefs.silentShareEnabled = it }
+                                onValueChange = { silentShare = it; save { setSilentShareEnabled(it) } }
                             )
                             .heightIn(min = 48.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -218,18 +229,16 @@ fun SettingsScreen(
                     Spacer(Modifier.height(8.dp))
                     Button(
                         onClick = {
-                            // An empty name goes back to the default folder.
-                            val trimmed = outputDir.trim().ifEmpty { MetadataStripperImpl.sanitizeOutputDir("") }
-                            // Reject names that export would silently replace with the default.
-                            val valid = MetadataStripperImpl.sanitizeOutputDir(trimmed) == trimmed
-                            if (valid) {
-                                prefs.outputDirName = trimmed
-                                outputDir = trimmed
+                            // Null means export would not use the name as typed.
+                            val saved = repository.checkOutputDirName(outputDir)
+                            if (saved != null) {
+                                outputDir = saved
+                                save { setOutputDirName(saved) }
                             }
                             Toast.makeText(
                                 context,
                                 resources.getString(
-                                    if (valid) R.string.settings_save_location_confirmed
+                                    if (saved != null) R.string.settings_save_location_confirmed
                                     else R.string.settings_save_location_invalid
                                 ),
                                 Toast.LENGTH_LONG
@@ -255,7 +264,7 @@ fun SettingsScreen(
                     Text(stringResource(R.string.settings_quality_percent, quality.toInt()), style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(8.dp))
                     Button(
-                        onClick = { prefs.fallbackQuality = quality.toInt() },
+                        onClick = { save { setFallbackQuality(quality.toInt()) } },
                         modifier = Modifier.align(Alignment.End)
                     ) {
                         Text(stringResource(R.string.save))
@@ -289,7 +298,7 @@ fun SettingsScreen(
                     Text(stringResource(R.string.settings_data), style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(8.dp))
                     Button(
-                        onClick = { prefs.clearFavorites() },
+                        onClick = { save { clearFavorites() } },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(stringResource(R.string.settings_clear_favorites))
@@ -319,13 +328,15 @@ private fun LockSettings() {
     val prefs = container.prefs
 
     var lockEnabled by remember { mutableStateOf(prefs.appLockEnabled) }
+
+    fun saveLock(enabled: Boolean) = container.repository.setAppLockEnabled(enabled)
     var showAuthError by remember { mutableStateOf<String?>(null) }
     // True while a prompt or the screen lock check is open, so a second tap on
     // the switch cannot stack another one on top.
     var authInFlight by remember { mutableStateOf(false) }
 
     fun turnOff() {
-        prefs.appLockEnabled = false
+        saveLock(false)
         lockEnabled = false
         showAuthError = null
     }
@@ -430,7 +441,7 @@ private fun LockSettings() {
         } else {
             requestAuthBeforeToggle(checked) { success ->
                 if (success) {
-                    prefs.appLockEnabled = checked
+                    saveLock(checked)
                     lockEnabled = checked
                     showAuthError = null
                 } else {

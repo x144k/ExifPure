@@ -1,6 +1,7 @@
 package com.pureframe.exif.data.local
 
 import android.net.Uri
+import com.pureframe.exif.data.model.DeleteResult
 import com.pureframe.exif.data.model.Photo
 
 /**

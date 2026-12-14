@@ -53,6 +53,9 @@ import com.pureframe.exif.ExifPureApplication
 import com.pureframe.exif.R
 import kotlinx.coroutines.delay
 
+/** Longest wait for a biometric prompt before giving up on it (see the safety net below). */
+private const val PROMPT_TIMEOUT_MS = 30_000L
+
 /**
  * Biometric lock screen. Prompts for strong biometric authentication and
  * handles all edge cases (missing hardware, unenrolled biometrics, lockout,
@@ -127,7 +130,7 @@ fun AppLockScreen(
     // cancel the prompt and surface a cancellable error after 30 seconds.
     LaunchedEffect(status) {
         if (status == LockStatus.Authenticating) {
-            delay(30_000)
+            delay(PROMPT_TIMEOUT_MS)
             if (status == LockStatus.Authenticating) {
                 val old = promptHolder.value
                 promptHolder.value = null

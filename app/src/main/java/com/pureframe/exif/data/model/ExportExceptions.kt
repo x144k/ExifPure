@@ -1,13 +1,12 @@
-package com.pureframe.exif.data.local
+package com.pureframe.exif.data.model
 
 import androidx.annotation.StringRes
 import com.pureframe.exif.R
-import com.pureframe.exif.data.model.StripMode
 import java.io.EOFException
 
 /**
  * Thrown when an input image exceeds the maximum allowed export size.
- * Used uniformly across [MetadataStripper], [com.pureframe.exif.data.local.stripper.FallbackStripper],
+ * Used uniformly across [com.pureframe.exif.data.local.MetadataStripper], [com.pureframe.exif.data.local.stripper.FallbackStripper],
  * and [com.pureframe.exif.ui.screens.share.ShareViewModel] so that callers
  * can surface a consistent user-facing message.
  */

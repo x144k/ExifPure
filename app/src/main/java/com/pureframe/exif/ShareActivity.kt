@@ -1,6 +1,5 @@
 package com.pureframe.exif
 
-import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -26,6 +25,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.pureframe.exif.data.local.EncryptedPreferenceStorage
 import com.pureframe.exif.di.AppContainer
 import com.pureframe.exif.ui.screens.lock.AppLockScreen
+import com.pureframe.exif.ui.screens.lock.SystemDialogGrace
 import com.pureframe.exif.ui.screens.share.ShareProcessingScreen
 import com.pureframe.exif.ui.screens.share.ShareUiState
 import com.pureframe.exif.ui.screens.share.ShareViewModel
@@ -168,7 +168,7 @@ class ShareActivity : androidx.fragment.app.FragmentActivity() {
         }
     }
 
-    /** [error] is a message from [com.pureframe.exif.data.local.ExportErrors], or null when none was given. */
+    /** [error] is a message from [com.pureframe.exif.data.model.ExportErrors], or null when none was given. */
     private fun resolveErrorMessage(@StringRes error: Int?): String =
         getString(error ?: R.string.share_error_generic)
 
@@ -200,7 +200,7 @@ class ShareActivity : androidx.fragment.app.FragmentActivity() {
                             val goneFor = System.currentTimeMillis() - lastPauseTime
                             val ownDialog = container.systemDialogs.consume(lastPauseTime)
                             if (wasBackgrounded && lastPauseTime >= 0 && container.prefs.appLockEnabled &&
-                                goneFor > 2000 && !ownDialog
+                                goneFor > SystemDialogGrace.LOCK_AFTER_MS && !ownDialog
                             ) {
                                 isLocked = true
                             }
@@ -213,7 +213,8 @@ class ShareActivity : androidx.fragment.app.FragmentActivity() {
                 onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
             }
 
-            ExifPureTheme(darkTheme = darkTheme) {
+            // The share card sits on a dark scrim, so its status bar icons stay light.
+            ExifPureTheme(darkTheme = darkTheme, darkStatusBarIcons = !darkTheme && isLocked) {
                 if (isLocked) {
                     AppLockScreen(onUnlock = { isLocked = false })
                 } else {

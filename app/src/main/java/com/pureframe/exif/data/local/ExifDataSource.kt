@@ -8,4 +8,7 @@ import com.pureframe.exif.data.model.ExifMetadata
  */
 interface ExifDataSource {
     suspend fun getMetadata(uri: Uri): ExifMetadata
+
+    /** True when [getMetadata] can see real location; Android 10+ hides it without permission. */
+    fun hasLocationAccess(): Boolean
 }
