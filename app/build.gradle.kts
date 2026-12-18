@@ -22,7 +22,7 @@ android {
 
     defaultConfig {
         applicationId = "com.pureframe.exif"
-        minSdk = 23
+        minSdk = 24
         targetSdk = 36
         versionCode = 9
         versionName = "1.4.4"
