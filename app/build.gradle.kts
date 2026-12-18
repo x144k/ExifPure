@@ -14,7 +14,11 @@ val keystoreProperties = Properties().apply {
 
 android {
     namespace = "com.pureframe.exif"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "com.pureframe.exif"
