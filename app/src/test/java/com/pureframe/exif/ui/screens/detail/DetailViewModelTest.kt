@@ -150,6 +150,15 @@ class DetailViewModelTest {
     }
 
     @Test
+    fun export_unreadablePrefs_doNotCrash() {
+        val vm = loaded()
+        prefs.error = IOException("broken")
+        vm.export()
+        assertEquals(UiText.Res(R.string.export_failed), vm.exportResult.value)
+        assertTrue(stripper.exported.isEmpty())
+    }
+
+    @Test
     fun export_saysWhenReencoded() {
         val uri = mock(Uri::class.java)
         stripper.result = ExportResult(uri, "clean.png", "image/png", reencoded = true)

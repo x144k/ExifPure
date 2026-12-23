@@ -61,7 +61,7 @@ EXIF Pure keeps only what a viewer needs to display the image correctly. Everyth
 - WebP stays WebP; lossless WebP stays lossless on Android 10+ (rare files with very large embedded metadata are saved lossy).
 - Images larger than 4096 px on a side are downscaled to fit, animations keep only their first frame, and HDR gain maps are dropped. The photo detail screen tells you when it re-encoded or resized a copy.
 
-The clean copy is always saved with the file extension and type of the data it contains.
+The clean copy is saved with the file extension and type of the data it contains. On Android 7 to 9 the system chooses the name and folder instead: copies go straight into `Pictures` and end in `.jpg`, whatever the format.
 
 ---
 
@@ -81,6 +81,8 @@ The APK also declares `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`, an AndroidX-in
 ---
 
 ## Installation
+
+Requires Android 7.0 or later.
 
 ### Manual APK
 

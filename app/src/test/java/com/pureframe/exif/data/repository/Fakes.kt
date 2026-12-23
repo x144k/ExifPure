@@ -76,7 +76,7 @@ internal class FakeStripper : MetadataStripper {
 }
 
 internal class FakePrefs : PreferenceStorage {
-    /** When set, reading the strip mode or changing a favorite throws it. */
+    /** When set, reading the strip mode or folder name, or changing a favorite, throws it. */
     @Volatile var error: Exception? = null
     // Slow "all" writes let a later "gps" write overtake them if writes ran in parallel.
     @Volatile var slowAllWrites = false
@@ -85,6 +85,7 @@ internal class FakePrefs : PreferenceStorage {
     @Volatile var selectionGate: CountDownLatch? = null
 
     override var outputDirName = MetadataStripper.DEFAULT_OUTPUT_DIR
+        get() = error?.let { throw it } ?: field
     override var defaultStripMode = "all"
         get() = error?.let { throw it } ?: field
         set(v) {

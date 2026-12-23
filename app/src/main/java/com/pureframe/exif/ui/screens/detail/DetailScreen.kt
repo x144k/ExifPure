@@ -311,6 +311,13 @@ class DetailViewModel(
                         _exportedExif.value = null
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Export errors arrive as a Result; this is a setting that cannot be read.
+                Log.w(TAG, "Export failed: ${e.javaClass.simpleName}")
+                _exportResult.value = UiText.Res(R.string.export_failed)
+                _exportedExif.value = null
             } finally {
                 _isExporting.value = false
                 exportGuard.set(false)

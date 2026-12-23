@@ -123,6 +123,11 @@ class MainActivity : FragmentActivity() {
                     } else if (isLocked) {
                         AppLockScreen(onUnlock = { isLocked = false })
                     } else {
+                        // The old screen still takes taps while it fades out, so a double tap
+                        // on Back would close the gallery too and leave the app blank.
+                        val goBack: () -> Unit = {
+                            if (navController.previousBackStackEntry != null) navController.popBackStack()
+                        }
                         NavHost(navController, startDestination = Screen.Gallery.route) {
                             composable(Screen.Gallery.route) {
                                 GalleryScreen(
@@ -143,7 +148,7 @@ class MainActivity : FragmentActivity() {
                                 if (id != null) {
                                     DetailScreen(
                                         photoId = id,
-                                        onBack = { navController.popBackStack() },
+                                        onBack = goBack,
                                         onImageClick = {
                                             navController.navigate(Screen.Viewer.createRoute(id)) {
                                                 launchSingleTop = true
@@ -157,16 +162,16 @@ class MainActivity : FragmentActivity() {
                                 if (id != null) {
                                     ImageViewerScreen(
                                         photoId = id,
-                                        onBack = { navController.popBackStack() }
+                                        onBack = goBack
                                     )
                                 }
                             }
                             composable(Screen.History.route) {
-                                ExportHistoryScreen(onBack = { navController.popBackStack() })
+                                ExportHistoryScreen(onBack = goBack)
                             }
                             composable(Screen.Settings.route) {
                                 SettingsScreen(
-                                    onBack = { navController.popBackStack() },
+                                    onBack = goBack,
                                     onHistoryClick = {
                                         navController.navigate(Screen.History.route) {
                                             launchSingleTop = true
