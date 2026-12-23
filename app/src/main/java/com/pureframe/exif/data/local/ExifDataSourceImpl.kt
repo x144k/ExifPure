@@ -11,6 +11,7 @@ import androidx.exifinterface.media.ExifInterface
 import com.pureframe.exif.data.model.ExifMetadata
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.io.InputStream
 
 /**
@@ -49,8 +50,16 @@ class ExifDataSourceImpl(private val context: Context) : ExifDataSource {
         }
     }
 
-    private fun read(stream: InputStream, locationHidden: Boolean): ExifMetadata {
-        val exif = ExifInterface(stream)
+    private fun read(stream: InputStream, locationHidden: Boolean): ExifMetadata = try {
+        parse(ExifInterface(stream), locationHidden)
+    } catch (e: VirtualMachineError) {
+        // ExifInterface allocates whatever size a tag claims and recurses into every
+        // linked IFD, so a damaged photo can exhaust the heap or the stack. Callers
+        // already handle IOException.
+        throw IOException("EXIF data is damaged", e)
+    }
+
+    private fun parse(exif: ExifInterface, locationHidden: Boolean): ExifMetadata {
         val latLong = exif.latLong?.takeIf { it.size == 2 && it.all(Double::isFinite) }
         val altitude = exif.getAttribute(ExifInterface.TAG_GPS_ALTITUDE)
             ?.let { exif.getAltitude(Double.NaN) }

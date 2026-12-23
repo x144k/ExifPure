@@ -62,6 +62,9 @@ internal object OutputVerifier {
             // ExifInterface handles parse errors itself, so this means the copy
             // could not be read at all, and an unread copy is not a verified one.
             throw ExportVerificationException("Clean copy could not be read for verification")
+        } catch (_: VirtualMachineError) {
+            // GPS Only keeps damaged tags, and ExifInterface can run out of memory or stack on them.
+            throw ExportVerificationException("Clean copy could not be read for verification")
         }
         if (exif.latLong != null || GPS_TAGS.any { exif.getAttribute(it) != null }) {
             throw ExportVerificationException("GPS data found in clean copy")

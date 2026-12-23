@@ -84,6 +84,18 @@ class FallbackStripperTest {
     }
 
     @Test
+    fun damagedExif_ignored() {
+        // Reading the orientation runs out of memory or stack; the image itself is still decoded.
+        for (tiff in listOf(hugeMakeTiff, nestedSubIfdsTiff())) {
+            source = pngWithExif(tiff)
+            val tried = decodesOf(-1, -1, { null }) {
+                assertFails<IllegalArgumentException>("Could not decode image") { strip() }
+            }
+            assertEquals(listOf(1), tried)
+        }
+    }
+
+    @Test
     fun orientation_applied() {
         source = pngWithExif(testTiff(true, orientationEntry(6, true)))
         val bitmap = mock(Bitmap::class.java)

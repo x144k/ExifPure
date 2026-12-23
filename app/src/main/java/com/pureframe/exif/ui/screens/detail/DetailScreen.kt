@@ -130,6 +130,13 @@ class DetailViewModel(
     private val _exif = MutableStateFlow<ExifMetadata?>(null)
     val exif: StateFlow<ExifMetadata?> = _exif.asStateFlow()
 
+    /**
+     * True when reading the EXIF failed, which is not the same as having none.
+     * ExifInterface hides some read errors, so a cut-off file can still look empty.
+     */
+    private val _exifUnreadable = MutableStateFlow(false)
+    val exifUnreadable: StateFlow<Boolean> = _exifUnreadable.asStateFlow()
+
     // Export state
     /** True while [exportClean] is awaiting the stripper and MediaStore insertion. */
     private val _isExporting = MutableStateFlow(false)
@@ -224,6 +231,7 @@ class DetailViewModel(
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 Log.w(TAG, "Failed to read EXIF: ${e.javaClass.simpleName}")
+                _exifUnreadable.value = true
                 null
             }
         }
@@ -235,6 +243,7 @@ class DetailViewModel(
         viewModelScope.launch {
             try {
                 _exif.value = repository.getExif(p)
+                _exifUnreadable.value = false
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 Log.w(TAG, "Failed to reload EXIF: ${e.javaClass.simpleName}")
@@ -355,6 +364,7 @@ fun DetailScreen(
 
     val photo by viewModel.photo.collectAsStateWithLifecycle()
     val exif by viewModel.exif.collectAsStateWithLifecycle()
+    val exifUnreadable by viewModel.exifUnreadable.collectAsStateWithLifecycle()
     val isExporting by viewModel.isExporting.collectAsStateWithLifecycle()
     val exportResult by viewModel.exportResult.collectAsStateWithLifecycle()
     val exported by viewModel.exported.collectAsStateWithLifecycle()
@@ -565,6 +575,7 @@ fun DetailScreen(
                 // EXIF metadata
                 ExifCard(
                     exif = exif,
+                    unreadable = exifUnreadable,
                     onAllowLocation = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                             mediaLocationLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
@@ -652,7 +663,7 @@ private fun InfoRow(label: String, value: String) {
 }
 
 @Composable
-private fun ExifCard(exif: ExifMetadata?, onAllowLocation: () -> Unit) {
+private fun ExifCard(exif: ExifMetadata?, unreadable: Boolean, onAllowLocation: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -669,7 +680,7 @@ private fun ExifCard(exif: ExifMetadata?, onAllowLocation: () -> Unit) {
 
             if (exif == null || !exif.hasExif) {
                 Text(
-                    stringResource(R.string.exif_none),
+                    stringResource(if (unreadable) R.string.exif_unreadable else R.string.exif_none),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -4,12 +4,14 @@ import com.pureframe.exif.data.local.stripper.OrientationExif
 import com.pureframe.exif.data.local.stripper.assertFails
 import com.pureframe.exif.data.local.stripper.bytes
 import com.pureframe.exif.data.local.stripper.exifPrefix
+import com.pureframe.exif.data.local.stripper.hugeMakeTiff
 import com.pureframe.exif.data.local.stripper.ifdEntry
 import com.pureframe.exif.data.local.stripper.jpegSegment
 import com.pureframe.exif.data.local.stripper.latin1
 import com.pureframe.exif.data.local.stripper.le16
 import com.pureframe.exif.data.local.stripper.le32
 import com.pureframe.exif.data.local.stripper.makeEntry
+import com.pureframe.exif.data.local.stripper.nestedSubIfdsTiff
 import com.pureframe.exif.data.local.stripper.orientationEntry
 import com.pureframe.exif.data.local.stripper.pngChunk
 import com.pureframe.exif.data.local.stripper.pngSignature
@@ -131,6 +133,12 @@ class OutputVerifierTest {
     fun twoOrientationBlocks_rejectedInAll() {
         val block = pngChunk("eXIf", OrientationExif.tiff(6))
         assertRejected("EXIF data found in clean copy", png(block, block), StripMode.ALL)
+    }
+
+    @Test
+    fun damagedExif_rejected() {
+        assertRejected("Clean copy could not be read for verification", jpeg(exif(hugeMakeTiff)), *both)
+        assertRejected("Clean copy could not be read for verification", png(pngChunk("eXIf", nestedSubIfdsTiff())), *both)
     }
 
     @Test

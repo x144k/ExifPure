@@ -187,6 +187,7 @@
     <string name="detail_date">Date</string>
     <string name="exif_title">EXIF Metadata</string>
     <string name="exif_none">No EXIF data found</string>
+    <string name="exif_unreadable">Couldn\'t read this photo\'s EXIF data. It may still contain metadata.</string>
     <string name="exif_camera">Camera</string>
     <string name="exif_lens">Lens</string>
     <string name="exif_date_taken">Date Taken</string>

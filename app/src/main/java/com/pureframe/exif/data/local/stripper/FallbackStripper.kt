@@ -110,6 +110,9 @@ object FallbackStripper {
             } catch (_: RuntimeException) {
                 // Refused second open or a parser bug; orientation is not worth failing for.
                 ExifInterface.ORIENTATION_NORMAL
+            } catch (_: VirtualMachineError) {
+                // Damaged EXIF can make ExifInterface run out of memory or stack.
+                ExifInterface.ORIENTATION_NORMAL
             }
 
             synchronized(renderLock) {

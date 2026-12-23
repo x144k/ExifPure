@@ -2,6 +2,7 @@ package com.pureframe.exif.data.local.stripper
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import java.io.ByteArrayOutputStream
 import java.util.zip.CRC32
 
 // Builders for the small hand-made JPEG, PNG and TIFF data the export tests use.
@@ -51,9 +52,20 @@ internal fun orientationEntry(value: Int, little: Boolean): Pair<Int, ByteArray>
 internal fun makeEntry(little: Boolean): Pair<Int, ByteArray> = 0x010F to
     (if (little) le16(2) + le32(4) else be16(2) + be32(4)) + latin1("Cam\u0000")
 
+/** EXIF whose Make claims 2 GB, an array size the JVM refuses however large the heap is. */
+internal val hugeMakeTiff = tiffHeader() + le16(1) + ifdEntry(0x010F, 2, 0x7FFFFFFF, 26) + le32(0) + latin1("Cam\u0000")
+
 /** PNG holding only a header and EXIF. ExifInterface stops at a PNG that does not start with IHDR. */
 internal fun pngWithExif(tiff: ByteArray) =
     pngSignature + pngChunk("IHDR", be32(1) + be32(1) + bytes(8, 0, 0, 0, 0)) + pngChunk("eXIf", tiff)
+
+/** IFDs nested through SubIFD pointers, deep enough to overflow the stack in ExifInterface. */
+internal fun nestedSubIfdsTiff(levels: Int = 50_000): ByteArray {
+    val out = ByteArrayOutputStream()
+    out.write(tiffHeader())
+    for (i in 1..levels) out.write(le16(1) + ifdEntry(0x014A, 4, 1, 8 + i * 18) + le32(0))
+    return out.toByteArray()
+}
 
 internal fun indexOf(hay: ByteArray, needle: ByteArray): Int {
     outer@ for (i in 0..hay.size - needle.size) {
