@@ -11,27 +11,17 @@ class JpegStripperTest {
 
     private fun marker(m: Int) = byteArrayOf(0xFF.toByte(), m.toByte())
 
-    private fun segment(markerByte: Int, payload: ByteArray): ByteArray {
-        val length = payload.size + 2
-        return byteArrayOf(
-            0xFF.toByte(),
-            markerByte.toByte(),
-            (length shr 8).toByte(),
-            (length and 0xFF).toByte(),
-            *payload
-        )
-    }
-
     private fun strip(input: ByteArray): ByteArray {
         val out = ByteArrayOutputStream()
         JpegStripper.strip(ByteArrayInputStream(input), out)
         return out.toByteArray()
     }
 
-    @Test(expected = IllegalArgumentException::class)
+    @Test
     fun strip_missingSoi_throws() {
-        val invalid = byteArrayOf(0x00, 0x00, 0xFF.toByte(), 0xD9.toByte())
-        strip(invalid)
+        assertFails<IllegalArgumentException>("Invalid JPEG: expected SOI marker 0xFFD8 at offset 0") {
+            strip(bytes(0x00, 0x00, 0xFF, 0xD9))
+        }
     }
 
     @Test
@@ -43,8 +33,8 @@ class JpegStripperTest {
 
     @Test
     fun strip_app1_removed() {
-        val app1Payload = "Exif\u0000\u0000".toByteArray(Charsets.US_ASCII) + ByteArray(20) { 0x42 }
-        val app1 = segment(0xE1, app1Payload)
+        val app1Payload = exifPrefix + ByteArray(20) { 0x42 }
+        val app1 = jpegSegment(0xE1, app1Payload)
 
         val original = buildMinimalJpeg(insertAfterSoi = app1)
         val cleaned = strip(original)
@@ -55,20 +45,26 @@ class JpegStripperTest {
 
     @Test
     fun strip_orientation_keptAlone() {
-        val prefix = "Exif\u0000\u0000".toByteArray(Charsets.ISO_8859_1)
-        val app1 = segment(0xE1, prefix + testTiff(true, makeEntry(true), orientationEntry(6, true)))
+        val app1 = jpegSegment(0xE1, exifPrefix + testTiff(true, makeEntry(true), orientationEntry(6, true)))
 
         val cleaned = strip(buildMinimalJpeg(insertAfterSoi = app1))
 
-        val expected = buildMinimalJpeg(insertAfterSoi = segment(0xE1, prefix + OrientationExif.tiff(6)))
+        val expected = buildMinimalJpeg(insertAfterSoi = jpegSegment(0xE1, exifPrefix + OrientationExif.tiff(6)))
         assertArrayEquals(expected, cleaned)
     }
 
     @Test
+    fun strip_orientation_normalDropped() {
+        // "Normal" says nothing a reader would not assume, so no EXIF is written.
+        val app1 = jpegSegment(0xE1, exifPrefix + testTiff(true, makeEntry(true), orientationEntry(1, true)))
+
+        assertArrayEquals(buildMinimalJpeg(), strip(buildMinimalJpeg(insertAfterSoi = app1)))
+    }
+
+    @Test
     fun strip_orientation_onlyFirstExif() {
-        val prefix = "Exif\u0000\u0000".toByteArray(Charsets.ISO_8859_1)
-        val first = segment(0xE1, prefix + testTiff(false, makeEntry(false)))
-        val second = segment(0xE1, prefix + testTiff(false, orientationEntry(3, false)))
+        val first = jpegSegment(0xE1, exifPrefix + testTiff(false, makeEntry(false)))
+        val second = jpegSegment(0xE1, exifPrefix + testTiff(false, orientationEntry(3, false)))
 
         val cleaned = strip(buildMinimalJpeg(insertAfterSoi = first + second))
 
@@ -77,8 +73,7 @@ class JpegStripperTest {
 
     @Test
     fun strip_orientation_afterScanDropped() {
-        val prefix = "Exif\u0000\u0000".toByteArray(Charsets.ISO_8859_1)
-        val app1 = segment(0xE1, prefix + testTiff(false, orientationEntry(6, false)))
+        val app1 = jpegSegment(0xE1, exifPrefix + testTiff(false, orientationEntry(6, false)))
 
         val cleaned = strip(buildMinimalJpeg(entropyData = byteArrayOf(0x00, 0x01) + app1))
 
@@ -89,7 +84,7 @@ class JpegStripperTest {
     @Test
     fun strip_app13_removed() {
         val app13Payload = ByteArray(30) { 0xAB.toByte() }
-        val app13 = segment(0xED, app13Payload)
+        val app13 = jpegSegment(0xED, app13Payload)
 
         val original = buildMinimalJpeg(insertAfterSoi = app13)
         val cleaned = strip(original)
@@ -101,7 +96,7 @@ class JpegStripperTest {
     @Test
     fun strip_com_removed() {
         val comPayload = "This is a comment".toByteArray(Charsets.US_ASCII)
-        val com = segment(0xFE, comPayload)
+        val com = jpegSegment(0xFE, comPayload)
 
         val original = buildMinimalJpeg(insertAfterSoi = com)
         val cleaned = strip(original)
@@ -113,7 +108,7 @@ class JpegStripperTest {
     @Test
     fun strip_app0_preserved() {
         val app0Payload = "JFIF\u0000\u0001\u0001\u0000\u0000\u0001\u0000\u0001\u0000\u0000".toByteArray(Charsets.US_ASCII)
-        val app0 = segment(0xE0, app0Payload)
+        val app0 = jpegSegment(0xE0, app0Payload)
 
         val original = buildMinimalJpeg(insertAfterSoi = app0)
         val cleaned = strip(original)
@@ -147,10 +142,10 @@ class JpegStripperTest {
     @Test
     fun strip_dqtDhtSof_preserved() {
         val dqtPayload = ByteArray(64) { it.toByte() }
-        val dqt = segment(0xDB, dqtPayload)
+        val dqt = jpegSegment(0xDB, dqtPayload)
 
         val sofPayload = byteArrayOf(0x08, 0x00, 0x10, 0x00, 0x10, 0x01, 0x01, 0x11, 0x00)
-        val sof = segment(0xC0, sofPayload)
+        val sof = jpegSegment(0xC0, sofPayload)
 
         val original = buildMinimalJpeg(insertAfterSoi = dqt + sof)
         val cleaned = strip(original)
@@ -162,12 +157,12 @@ class JpegStripperTest {
 
     @Test
     fun strip_multipleSegments_removed() {
-        val app1 = segment(0xE1, ByteArray(10) { 0x11.toByte() })
-        val app13 = segment(0xED, ByteArray(10) { 0x22.toByte() })
-        val com = segment(0xFE, ByteArray(10) { 0x33.toByte() })
-        val app0 = segment(0xE0, "JFIF\u0000".toByteArray(Charsets.US_ASCII) + ByteArray(9) { 0x44.toByte() })
+        val app1 = jpegSegment(0xE1, ByteArray(10) { 0x11.toByte() })
+        val app13 = jpegSegment(0xED, ByteArray(10) { 0x22.toByte() })
+        val com = jpegSegment(0xFE, ByteArray(10) { 0x33.toByte() })
+        val app0 = jpegSegment(0xE0, "JFIF\u0000".toByteArray(Charsets.US_ASCII) + ByteArray(9) { 0x44.toByte() })
         // A non-JFIF APP0 (for example a JFXX thumbnail) is not on the allowlist.
-        val jfxx = segment(0xE0, "JFXX\u0000".toByteArray(Charsets.US_ASCII) + ByteArray(9) { 0x55.toByte() })
+        val jfxx = jpegSegment(0xE0, "JFXX\u0000".toByteArray(Charsets.US_ASCII) + ByteArray(9) { 0x55.toByte() })
 
         val original = buildMinimalJpeg(insertAfterSoi = app1 + app0 + jfxx + app13 + com)
         val cleaned = strip(original)
@@ -179,21 +174,22 @@ class JpegStripperTest {
         assertArrayEquals("Only the JFIF APP0 is preserved", buildMinimalJpeg(insertAfterSoi = app0), cleaned)
     }
 
-    @Test(expected = IllegalStateException::class)
+    @Test
     fun strip_eofInEntropy_throws() {
         // SOS segment followed by single entropy byte then EOF
         val sosPayload = byteArrayOf(0x03, 0x01, 0x01, 0x00)
-        val sos = segment(0xDA, sosPayload)
+        val sos = jpegSegment(0xDA, sosPayload)
         val truncated = marker(0xD8) + sos + byteArrayOf(0x01)
-        strip(truncated)
+        assertFails<IllegalStateException>("Unexpected EOF in JPEG entropy data") { strip(truncated) }
     }
 
-    @Test(expected = IllegalStateException::class)
-    fun skipSegment_invalidLength_throws() {
+    @Test
+    fun strip_invalidLength_throws() {
         // APP1 segment with length = 1 (invalid: must be >= 2)
         val badApp1 = byteArrayOf(0xFF.toByte(), 0xE1.toByte(), 0x00, 0x01)
-        val original = marker(0xD8) + badApp1 + marker(0xD9)
-        strip(original)
+        assertFails<IllegalStateException>("Invalid JPEG segment length: 1") {
+            strip(marker(0xD8) + badApp1 + marker(0xD9))
+        }
     }
 
     @Test
@@ -220,7 +216,7 @@ class JpegStripperTest {
         entropyData: ByteArray = byteArrayOf(0x00, 0x01, 0x02, 0x03)
     ): ByteArray {
         val sosPayload = byteArrayOf(0x03, 0x01, 0x01, 0x00) // minimal SOS header
-        val sos = segment(0xDA, sosPayload)
+        val sos = jpegSegment(0xDA, sosPayload)
         return marker(0xD8) + insertAfterSoi + sos + entropyData + marker(0xD9)
     }
 

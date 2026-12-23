@@ -5,19 +5,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.util.zip.CRC32
 
 class MetadataScannerTest {
 
-    private val prefix = "Exif\u0000\u0000".toByteArray(Charsets.ISO_8859_1)
-
     private fun blocks(data: ByteArray) = MetadataScanner.exifBlocks(ByteArrayInputStream(data))
-
-    private fun jpegSegment(marker: Int, payload: ByteArray): ByteArray {
-        val length = payload.size + 2
-        return byteArrayOf(0xFF.toByte(), marker.toByte(), (length shr 8).toByte(), length.toByte()) + payload
-    }
 
     private fun jpeg(vararg segments: ByteArray): ByteArray {
         val sos = jpegSegment(0xDA, byteArrayOf(0x01, 0x01, 0x00, 0x00))
@@ -26,29 +19,21 @@ class MetadataScannerTest {
         return out + sos + byteArrayOf(0x12, 0x34) + byteArrayOf(0xFF.toByte(), 0xD9.toByte())
     }
 
-    private fun pngChunk(type: String, data: ByteArray): ByteArray {
-        val typeBytes = type.toByteArray(Charsets.ISO_8859_1)
-        val crc = CRC32().apply { update(typeBytes); update(data) }.value.toInt()
-        fun int(v: Int) = byteArrayOf((v shr 24).toByte(), (v shr 16).toByte(), (v shr 8).toByte(), v.toByte())
-        return int(data.size) + typeBytes + data + int(crc)
-    }
+    private fun webpChunk(type: String, data: ByteArray) =
+        latin1(type) + le32(data.size) + data + ByteArray(data.size % 2)
 
-    private val pngSignature = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
-
-    private fun webpChunk(type: String, data: ByteArray): ByteArray {
-        val size = data.size
-        val header = type.toByteArray(Charsets.ISO_8859_1) +
-            byteArrayOf(size.toByte(), (size shr 8).toByte(), (size shr 16).toByte(), (size shr 24).toByte())
-        return header + data + if (size % 2 == 1) byteArrayOf(0) else byteArrayOf()
+    private fun webp(exif: ByteArray): ByteArray {
+        val body = latin1("WEBP") + webpChunk("VP8L", ByteArray(5)) + webpChunk("EXIF", exif)
+        return latin1("RIFF") + le32(body.size) + body
     }
 
     @Test
     fun jpeg_exifBeforeScan_found() {
         val tiff = OrientationExif.tiff(6)
         val data = jpeg(
-            jpegSegment(0xE0, "JFIF\u0000".toByteArray(Charsets.ISO_8859_1)),
-            jpegSegment(0xE1, prefix + tiff),
-            jpegSegment(0xE1, "http://ns.adobe.com/xap/1.0/\u0000".toByteArray(Charsets.ISO_8859_1))
+            jpegSegment(0xE0, latin1("JFIF\u0000")),
+            jpegSegment(0xE1, exifPrefix + tiff),
+            jpegSegment(0xE1, latin1("http://ns.adobe.com/xap/1.0/\u0000"))
         )
         val found = blocks(data)
         assertEquals(1, found.size)
@@ -60,10 +45,10 @@ class MetadataScannerTest {
         assertTrue(blocks(jpeg()).isEmpty())
     }
 
-    @Test(expected = IOException::class)
+    @Test
     fun jpeg_truncatedSegment_throws() {
-        val data = jpeg(jpegSegment(0xE1, prefix + OrientationExif.tiff(6)))
-        blocks(data.copyOf(20))
+        val data = jpeg(jpegSegment(0xE1, exifPrefix + OrientationExif.tiff(6)))
+        assertFails<IOException>("Clean copy ends inside its structure") { blocks(data.copyOf(20)) }
     }
 
     @Test
@@ -78,32 +63,30 @@ class MetadataScannerTest {
         assertArrayEquals(b, found[1])
     }
 
-    @Test(expected = IOException::class)
+    @Test
     fun png_missingIend_throws() {
-        blocks(pngSignature + pngChunk("IHDR", ByteArray(13)))
+        assertFails<IOException>("Clean copy ends inside its structure") {
+            blocks(pngSignature + pngChunk("IHDR", ByteArray(13)))
+        }
     }
 
     @Test
     fun webp_exifChunk_found() {
         val tiff = testTiff(false, makeEntry(false))
-        val body = "WEBP".toByteArray(Charsets.ISO_8859_1) + webpChunk("VP8L", ByteArray(5)) + webpChunk("EXIF", prefix + tiff)
-        val size = body.size
-        val data = "RIFF".toByteArray(Charsets.ISO_8859_1) +
-            byteArrayOf(size.toByte(), (size shr 8).toByte(), (size shr 16).toByte(), (size shr 24).toByte()) + body
-        val found = blocks(data)
-        assertEquals(1, found.size)
-        assertArrayEquals(tiff, found[0])
+        assertArrayEquals(tiff, blocks(webp(tiff)).single())
+        // Some writers put the JPEG prefix in front.
+        assertArrayEquals(tiff, blocks(webp(exifPrefix + tiff)).single())
     }
 
-    @Test(expected = IOException::class)
+    @Test
     fun unknownFormat_throws() {
-        blocks(byteArrayOf(1, 2, 3))
+        assertFails<IOException>("Unexpected format for a clean copy") { blocks(byteArrayOf(1, 2, 3)) }
     }
 
     @Test
     fun jpeg_straySoi_skipped() {
         val tiff = OrientationExif.tiff(5)
-        val data = jpeg(byteArrayOf(0xFF.toByte(), 0xD8.toByte()), jpegSegment(0xE1, prefix + tiff))
+        val data = jpeg(byteArrayOf(0xFF.toByte(), 0xD8.toByte()), jpegSegment(0xE1, exifPrefix + tiff))
         assertArrayEquals(tiff, blocks(data).single())
     }
 
@@ -111,16 +94,26 @@ class MetadataScannerTest {
     fun strippedJpeg_passesOrientationCheck() {
         // What OutputVerifier does with a real All Metadata copy.
         val source = jpeg(
-            jpegSegment(0xE0, "JFIF\u0000".toByteArray(Charsets.ISO_8859_1)),
+            jpegSegment(0xE0, latin1("JFIF\u0000")),
             byteArrayOf(0xFF.toByte(), 0xFF.toByte(), 0xD8.toByte()), // fill byte and a stray SOI
-            jpegSegment(0xE1, prefix + testTiff(true, makeEntry(true), orientationEntry(6, true))),
-            jpegSegment(0xE2, "ICC_PROFILE\u0000".toByteArray(Charsets.ISO_8859_1) + ByteArray(8)),
+            jpegSegment(0xE1, exifPrefix + testTiff(true, makeEntry(true), orientationEntry(6, true))),
+            jpegSegment(0xE2, latin1("ICC_PROFILE\u0000") + ByteArray(8)),
             jpegSegment(0xDB, ByteArray(65))
         )
-        val out = java.io.ByteArrayOutputStream()
+        val out = ByteArrayOutputStream()
         JpegStripper.strip(ByteArrayInputStream(source), out)
         val found = blocks(out.toByteArray())
         assertEquals(1, found.size)
         assertTrue(OrientationExif.isOrientationOnly(found[0]))
+    }
+
+    @Test
+    fun strippedPng_passesOrientationCheck() {
+        val source = pngSignature + pngChunk("IHDR", ByteArray(13)) +
+            pngChunk("eXIf", testTiff(true, makeEntry(true), orientationEntry(6, true))) +
+            pngChunk("IDAT", ByteArray(5)) + pngChunk("IEND", byteArrayOf())
+        val out = ByteArrayOutputStream()
+        PngStripper.strip(ByteArrayInputStream(source), out)
+        assertTrue(OrientationExif.isOrientationOnly(blocks(out.toByteArray()).single()))
     }
 }

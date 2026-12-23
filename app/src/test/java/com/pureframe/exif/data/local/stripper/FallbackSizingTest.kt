@@ -54,4 +54,19 @@ class FallbackSizingTest {
         // 2^31 / 2^19 = 4095 px a side, the first decode inside the pixel budget.
         assertEquals(1 shl 19, FallbackStripper.sampleSizeFor(Int.MAX_VALUE, Int.MAX_VALUE))
     }
+
+    @Test
+    fun retry_atLeastHalvesTheDecode() {
+        assertEquals(2, FallbackStripper.retrySampleSize(4000, 3000, 1))
+        // Already past the plain fit, so the retry goes one step further.
+        assertEquals(8, FallbackStripper.retrySampleSize(16320, 12240, 4))
+        // A panorama within the pixel budget decodes at full size first; one halving is not enough.
+        assertEquals(4, FallbackStripper.retrySampleSize(16000, 1000, 1))
+    }
+
+    @Test
+    fun quarterTurns_swapSides() {
+        for (orientation in 1..4) assertEquals(4000 to 3000, FallbackStripper.uprightSize(4000, 3000, orientation))
+        for (orientation in 5..8) assertEquals(3000 to 4000, FallbackStripper.uprightSize(4000, 3000, orientation))
+    }
 }

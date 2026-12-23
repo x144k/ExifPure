@@ -238,7 +238,7 @@ class MetadataStripperImpl(
         }
     }
 
-    private class LimitedInputStream(
+    internal class LimitedInputStream(
         private val wrapped: InputStream,
         private val maxBytes: Long
     ) : InputStream() {

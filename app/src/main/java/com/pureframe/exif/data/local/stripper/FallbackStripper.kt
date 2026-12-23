@@ -191,9 +191,8 @@ object FallbackStripper {
             // throwing. Without known bounds the file is unreadable, so give up.
             if (width <= 0 || height <= 0) throw e
         }
-        val second = maxOf(fitSampleSize(width, height), first * 2)
         return try {
-            render(path, second, orientation)
+            render(path, retrySampleSize(width, height, first), orientation)
         } catch (_: OutOfMemoryError) {
             throw NotEnoughMemoryException()
         }
@@ -213,10 +212,8 @@ object FallbackStripper {
         val bitmap = BitmapFactory.decodeFile(path, options)
             ?: throw IllegalArgumentException("Could not decode image")
         val matrix = orientationMatrix(orientation)
-        // Orientations 5 to 8 turn the image a quarter turn, and the scale applies after it.
-        val quarterTurn = orientation in ExifInterface.ORIENTATION_TRANSPOSE..ExifInterface.ORIENTATION_ROTATE_270
-        val w = if (quarterTurn) bitmap.height else bitmap.width
-        val h = if (quarterTurn) bitmap.width else bitmap.height
+        // The scale applies after the turn.
+        val (w, h) = uprightSize(bitmap.width, bitmap.height, orientation)
         val (fitW, fitH) = fitSize(w, h)
         if (fitW != w || fitH != h) matrix.postScale(fitW.toFloat() / w, fitH.toFloat() / h)
         if (matrix.isIdentity) return bitmap
@@ -244,6 +241,11 @@ object FallbackStripper {
             }
         }
     }
+
+    /** Size once [orientation] is applied: 5 to 8 turn the image a quarter turn, which swaps the sides. */
+    internal fun uprightSize(width: Int, height: Int, orientation: Int): Pair<Int, Int> =
+        if (orientation in ExifInterface.ORIENTATION_TRANSPOSE..ExifInterface.ORIENTATION_ROTATE_270) height to width
+        else width to height
 
     /**
      * Size with the longer side brought down to [MAX_BITMAP_DIMENSION], or the
@@ -290,4 +292,7 @@ object FallbackStripper {
         return sample
     }
 
+    /** Sample size after [first] ran out of memory: at most half as large on each side, and within the limit. */
+    internal fun retrySampleSize(width: Int, height: Int, first: Int): Int =
+        maxOf(fitSampleSize(width, height), first * 2)
 }

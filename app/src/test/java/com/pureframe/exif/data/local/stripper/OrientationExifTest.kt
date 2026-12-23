@@ -7,36 +7,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Builds a TIFF block with one IFD whose entries hold inline 4-byte values.
- * Each entry is (tag, type, count, value bytes).
- */
-internal fun testTiff(little: Boolean, vararg entries: Pair<Int, ByteArray>): ByteArray {
-    fun u16(v: Int) = if (little) byteArrayOf(v.toByte(), (v shr 8).toByte())
-    else byteArrayOf((v shr 8).toByte(), v.toByte())
-    fun u32(v: Int) = if (little) byteArrayOf(v.toByte(), (v shr 8).toByte(), (v shr 16).toByte(), (v shr 24).toByte())
-    else byteArrayOf((v shr 24).toByte(), (v shr 16).toByte(), (v shr 8).toByte(), v.toByte())
-
-    var out = (if (little) "II" else "MM").toByteArray(Charsets.ISO_8859_1) + u16(42) + u32(8) + u16(entries.size)
-    for ((tag, rest) in entries) out += u16(tag) + rest
-    return out + u32(0)
-}
-
-/** Entry body for an orientation SHORT, in the given byte order. */
-internal fun orientationEntry(value: Int, little: Boolean): Pair<Int, ByteArray> {
-    val type = if (little) byteArrayOf(3, 0) else byteArrayOf(0, 3)
-    val count = if (little) byteArrayOf(1, 0, 0, 0) else byteArrayOf(0, 0, 0, 1)
-    val v = if (little) byteArrayOf(value.toByte(), 0, 0, 0) else byteArrayOf(0, value.toByte(), 0, 0)
-    return 0x0112 to (type + count + v)
-}
-
-/** Entry body for a 4-byte inline ASCII Make ("Cam"). */
-internal fun makeEntry(little: Boolean): Pair<Int, ByteArray> {
-    val type = if (little) byteArrayOf(2, 0) else byteArrayOf(0, 2)
-    val count = if (little) byteArrayOf(4, 0, 0, 0) else byteArrayOf(0, 0, 0, 4)
-    return 0x010F to (type + count + "Cam\u0000".toByteArray(Charsets.ISO_8859_1))
-}
-
 class OrientationExifTest {
 
     @Test
@@ -48,8 +18,20 @@ class OrientationExifTest {
     @Test
     fun read_littleEndian_withOffset() {
         val tiff = testTiff(true, makeEntry(true), orientationEntry(8, true))
-        val data = "Exif\u0000\u0000".toByteArray(Charsets.ISO_8859_1) + tiff
+        val data = exifPrefix + tiff
         assertEquals(8, OrientationExif.read(data, 6))
+    }
+
+    @Test
+    fun read_longValue() {
+        assertEquals(6, OrientationExif.read(testTiff(true, 0x0112 to le16(4) + le32(1) + le32(6))))
+        assertEquals(6, OrientationExif.read(testTiff(false, 0x0112 to be16(4) + be32(1) + be32(6))))
+    }
+
+    @Test
+    fun read_ifd0NotAfterHeader() {
+        val ifd0 = testTiff(true, orientationEntry(5, true)).drop(8).toByteArray()
+        assertEquals(5, OrientationExif.read(tiffHeader(ifd0 = 20) + ByteArray(12) + ifd0))
     }
 
     @Test

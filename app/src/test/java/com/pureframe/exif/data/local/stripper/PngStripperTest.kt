@@ -7,7 +7,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.util.zip.CRC32
 import java.util.zip.Deflater
 
 /** Unit tests for [PngStripper]. */
@@ -16,40 +15,11 @@ class PngStripperTest {
     private fun chunkType(name: String): Int =
         (name[0].code shl 24) or (name[1].code shl 16) or (name[2].code shl 8) or name[3].code
 
-    private fun computeCrc(type: String, data: ByteArray): Int {
-        val crc = CRC32()
-        crc.update(type.toByteArray(Charsets.US_ASCII))
-        crc.update(data)
-        return crc.value.toInt()
-    }
-
-    private fun ByteArrayOutputStream.writeInt(v: Int) {
-        write(v shr 24 and 0xFF)
-        write(v shr 16 and 0xFF)
-        write(v shr 8 and 0xFF)
-        write(v and 0xFF)
-    }
-
-    private fun writeChunk(type: String, data: ByteArray): ByteArray {
-        val out = ByteArrayOutputStream()
-        val typeBytes = type.toByteArray(Charsets.US_ASCII)
-        val crc = computeCrc(type, data)
-        out.writeInt(data.size)
-        out.write(typeBytes)
-        out.write(data)
-        out.writeInt(crc)
-        return out.toByteArray()
-    }
-
     /**
      * Builds a minimal synthetically valid 1x1 grayscale PNG:
      * signature -> IHDR -> [optional inserted chunks] -> IDAT -> IEND
      */
     private fun buildMinimalPng(insertBeforeIdat: ByteArray = byteArrayOf()): ByteArray {
-        val signature = byteArrayOf(
-            0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A
-        )
-
         // IHDR: 1x1, 8-bit grayscale
         val ihdrData = byteArrayOf(
             0x00, 0x00, 0x00, 0x01, // width
@@ -60,7 +30,7 @@ class PngStripperTest {
             0x00, // filter method
             0x00  // interlace method
         )
-        val ihdr = writeChunk("IHDR", ihdrData)
+        val ihdr = pngChunk("IHDR", ihdrData)
 
         // IDAT: zlib-compressed image data for 1x1 grayscale
         // One scanline: filter byte (0) + 1 pixel byte (0) = [0x00, 0x00]
@@ -71,11 +41,11 @@ class PngStripperTest {
         val compressed = ByteArray(32)
         val compressedLen = deflater.deflate(compressed)
         deflater.end()
-        val idat = writeChunk("IDAT", compressed.copyOf(compressedLen))
+        val idat = pngChunk("IDAT", compressed.copyOf(compressedLen))
 
-        val iend = writeChunk("IEND", byteArrayOf())
+        val iend = pngChunk("IEND", byteArrayOf())
 
-        return signature + ihdr + insertBeforeIdat + idat + iend
+        return pngSignature + ihdr + insertBeforeIdat + idat + iend
     }
 
     private fun strip(input: ByteArray): ByteArray {
@@ -116,10 +86,9 @@ class PngStripperTest {
         assertTrue("Must contain IEND chunk", containsChunk(data, "IEND"))
     }
 
-    @Test(expected = IllegalArgumentException::class)
+    @Test
     fun strip_missingSignature_throws() {
-        val invalid = ByteArray(8) { 0x00 }
-        strip(invalid)
+        assertFails<IllegalArgumentException>("Not a valid PNG file: signature mismatch") { strip(ByteArray(8)) }
     }
 
     @Test
@@ -131,8 +100,8 @@ class PngStripperTest {
 
     @Test
     fun strip_exif_removed() {
-        val exifData = "Exif\u0000\u0000".toByteArray(Charsets.US_ASCII) + ByteArray(20) { 0x42.toByte() }
-        val exifChunk = writeChunk("eXIf", exifData)
+        val exifData = exifPrefix + ByteArray(20) { 0x42.toByte() }
+        val exifChunk = pngChunk("eXIf", exifData)
 
         val original = buildMinimalPng(insertBeforeIdat = exifChunk)
         val cleaned = strip(original)
@@ -143,28 +112,34 @@ class PngStripperTest {
 
     @Test
     fun strip_orientation_keptAlone() {
-        val exif = writeChunk("eXIf", testTiff(false, makeEntry(false), orientationEntry(8, false)))
-        val extra = writeChunk("eXIf", testTiff(false, orientationEntry(3, false)))
+        val exif = pngChunk("eXIf", testTiff(false, makeEntry(false), orientationEntry(8, false)))
+        val extra = pngChunk("eXIf", testTiff(false, orientationEntry(3, false)))
 
         val cleaned = strip(buildMinimalPng(exif + extra))
 
-        assertArrayEquals(buildMinimalPng(writeChunk("eXIf", OrientationExif.tiff(8))), cleaned)
+        assertArrayEquals(buildMinimalPng(pngChunk("eXIf", OrientationExif.tiff(8))), cleaned)
+    }
+
+    @Test
+    fun strip_orientation_normalDropped() {
+        val exif = pngChunk("eXIf", testTiff(false, makeEntry(false), orientationEntry(1, false)))
+
+        assertArrayEquals(buildMinimalPng(), strip(buildMinimalPng(exif)))
     }
 
     @Test
     fun strip_orientation_exifHeaderSkipped() {
-        val prefix = "Exif\u0000\u0000".toByteArray(Charsets.ISO_8859_1)
-        val exif = writeChunk("eXIf", prefix + testTiff(true, orientationEntry(6, true)))
+        val exif = pngChunk("eXIf", exifPrefix + testTiff(true, orientationEntry(6, true)))
 
         val cleaned = strip(buildMinimalPng(exif))
 
-        assertArrayEquals(buildMinimalPng(writeChunk("eXIf", OrientationExif.tiff(6))), cleaned)
+        assertArrayEquals(buildMinimalPng(pngChunk("eXIf", OrientationExif.tiff(6))), cleaned)
     }
 
     @Test
     fun strip_text_removed() {
         val textData = "Title\u0000Test image".toByteArray(Charsets.US_ASCII)
-        val textChunk = writeChunk("tEXt", textData)
+        val textChunk = pngChunk("tEXt", textData)
 
         val original = buildMinimalPng(insertBeforeIdat = textChunk)
         val cleaned = strip(original)
@@ -176,7 +151,7 @@ class PngStripperTest {
     @Test
     fun strip_ztxt_removed() {
         val ztxtData = "Author\u0000Test author".toByteArray(Charsets.US_ASCII)
-        val ztxtChunk = writeChunk("zTXt", ztxtData)
+        val ztxtChunk = pngChunk("zTXt", ztxtData)
 
         val original = buildMinimalPng(insertBeforeIdat = ztxtChunk)
         val cleaned = strip(original)
@@ -188,7 +163,7 @@ class PngStripperTest {
     @Test
     fun strip_itxt_removed() {
         val itxtData = byteArrayOf(0x00) + "en\u0000\u0000Title\u0000Test".toByteArray(Charsets.UTF_8)
-        val itxtChunk = writeChunk("iTXt", itxtData)
+        val itxtChunk = pngChunk("iTXt", itxtData)
 
         val original = buildMinimalPng(insertBeforeIdat = itxtChunk)
         val cleaned = strip(original)
@@ -200,7 +175,7 @@ class PngStripperTest {
     @Test
     fun strip_time_removed() {
         val timeData = byteArrayOf(0x07, 0xE5.toByte(), 0x01, 0x01, 0x00, 0x00, 0x00)
-        val timeChunk = writeChunk("tIME", timeData)
+        val timeChunk = pngChunk("tIME", timeData)
 
         val original = buildMinimalPng(insertBeforeIdat = timeChunk)
         val cleaned = strip(original)
@@ -211,8 +186,8 @@ class PngStripperTest {
 
     @Test
     fun strip_idat_preserved() {
-        val exifChunk = writeChunk("eXIf", ByteArray(10) { 0x11.toByte() })
-        val textChunk = writeChunk("tEXt", ByteArray(10) { 0x22.toByte() })
+        val exifChunk = pngChunk("eXIf", ByteArray(10) { 0x11.toByte() })
+        val textChunk = pngChunk("tEXt", ByteArray(10) { 0x22.toByte() })
 
         val original = buildMinimalPng(insertBeforeIdat = exifChunk + textChunk)
         val cleaned = strip(original)
@@ -225,11 +200,11 @@ class PngStripperTest {
 
     @Test
     fun strip_multipleChunks_removed() {
-        val exif = writeChunk("eXIf", ByteArray(10) { 0x11.toByte() })
-        val text = writeChunk("tEXt", ByteArray(10) { 0x22.toByte() })
-        val ztxt = writeChunk("zTXt", ByteArray(10) { 0x33.toByte() })
-        val itxt = writeChunk("iTXt", ByteArray(10) { 0x44.toByte() })
-        val time = writeChunk("tIME", ByteArray(10) { 0x55.toByte() })
+        val exif = pngChunk("eXIf", ByteArray(10) { 0x11.toByte() })
+        val text = pngChunk("tEXt", ByteArray(10) { 0x22.toByte() })
+        val ztxt = pngChunk("zTXt", ByteArray(10) { 0x33.toByte() })
+        val itxt = pngChunk("iTXt", ByteArray(10) { 0x44.toByte() })
+        val time = pngChunk("tIME", ByteArray(10) { 0x55.toByte() })
 
         val original = buildMinimalPng(insertBeforeIdat = exif + text + ztxt + itxt + time)
         val cleaned = strip(original)
@@ -245,19 +220,10 @@ class PngStripperTest {
         assertTrue("IEND preserved", containsChunk(cleaned, "IEND"))
     }
 
-    @Test(expected = IllegalArgumentException::class)
+    @Test
     fun strip_oversizedChunk_throws() {
-        // PNG with a chunk claiming length > MAX_CHUNK_LENGTH (100 MB)
-        val out = java.io.ByteArrayOutputStream()
-        val sig = byteArrayOf(
-            0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A
-        )
-        out.write(sig)
-        out.writeInt(0x06400001) // 100 MB + 1
-        out.write("eXIf".toByteArray(Charsets.US_ASCII))
-        out.write(byteArrayOf(0x00))
-
-        strip(out.toByteArray())
+        assertFails<IllegalArgumentException>("PNG chunk exceeds maximum allowed size") {
+            strip(pngSignature + be32(StripperConstants.MAX_CHUNK_LENGTH + 1) + latin1("eXIf") + bytes(0))
+        }
     }
-
 }

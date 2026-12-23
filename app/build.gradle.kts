@@ -71,6 +71,10 @@ android {
         compose = true
         buildConfig = true
     }
+    testOptions {
+        // Lets the real ExifInterface run in unit tests: its Android calls return 0 or null instead of throwing.
+        unitTests.isReturnDefaultValues = true
+    }
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
