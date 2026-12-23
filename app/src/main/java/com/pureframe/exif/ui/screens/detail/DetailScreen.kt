@@ -255,8 +255,15 @@ class DetailViewModel(
     fun toggleFavorite() {
         viewModelScope.launch(Dispatchers.IO) {
             favoriteMutex.withLock {
-                repository.toggleFavorite(photoId)
-                _isFavorite.value = repository.isFavorite(photoId)
+                try {
+                    repository.toggleFavorite(photoId)
+                    _isFavorite.value = repository.isFavorite(photoId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Unreadable preferences must not crash the photo screen.
+                    Log.w(TAG, "Failed to toggle favorite: ${e.javaClass.simpleName}")
+                }
             }
         }
     }

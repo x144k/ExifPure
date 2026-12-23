@@ -377,7 +377,7 @@ class GalleryViewModel(
             loadPreference(
                 name = "selected ids",
                 reader = { repository.getSelectedIds() },
-                setter = { _selectedIds.value = it },
+                setter = ::restoreSelection,
                 setError = false
             )
 
@@ -386,6 +386,17 @@ class GalleryViewModel(
                 .onEach { repository.setSelectedIds(it) }
                 .launchIn(viewModelScope)
         }
+    }
+
+    /**
+     * Applies the saved selection. The gallery is already usable by now, so photos
+     * the user picked in the meantime win, and photos deleted since are dropped.
+     */
+    private fun restoreSelection(saved: Set<Long>) {
+        _selectedIds.update { it.ifEmpty { saved } }
+        // Not loaded yet: refresh() drops the missing ones when the list arrives.
+        val currentIds = _photos.value.map { it.id }.toSet()
+        if (currentIds.isNotEmpty()) _selectedIds.update { it.intersect(currentIds) }
     }
 
     private var refreshJob: Job? = null
@@ -417,8 +428,9 @@ class GalleryViewModel(
                 // Invalidate EXIF cache entries for photos that no longer exist.
                 _exifCache.value = _exifCache.value.filterKeys { it in currentIds }
 
-                // Drop selections that point to deleted photos.
-                _selectedIds.value = _selectedIds.value.filter { it in currentIds }.toSet()
+                // Drop selections that point to deleted photos. Atomic, because the saved
+                // selection is restored on another thread and may land at the same moment.
+                _selectedIds.update { it.intersect(currentIds) }
 
                 if (_filterWithExif.value || _filterHasGps.value) ensureExifCache(force = true)
             } catch (e: CancellationException) {
