@@ -5,18 +5,21 @@ import com.pureframe.exif.data.local.ExifDataSource
 import com.pureframe.exif.data.local.MediaStoreDataSource
 import com.pureframe.exif.data.local.MetadataStripper
 import com.pureframe.exif.data.local.PreferenceStorage
+import com.pureframe.exif.data.local.UriDataSource
 import com.pureframe.exif.data.model.DeleteResult
 import com.pureframe.exif.data.model.ExifMetadata
 import com.pureframe.exif.data.model.ExportLogEntry
 import com.pureframe.exif.data.model.ExportResult
 import com.pureframe.exif.data.model.Photo
 import com.pureframe.exif.data.model.StripMode
+import kotlinx.coroutines.CompletableDeferred
 import org.mockito.Mockito.mock
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 // In-memory stand-ins for the data sources, shared by the repository and ViewModel tests.
 // They are called from several threads at once, like the real ones.
@@ -40,7 +43,13 @@ internal class FakeMediaStore(@Volatile var photos: List<Photo> = emptyList()) :
     /** Answers for the next delete calls, in order; after that every delete succeeds. */
     val deleteResults = CopyOnWriteArrayList<DeleteResult>()
 
-    override suspend fun getPhotos() = error?.let { throw it } ?: photos
+    /** When set, loading the list waits here until the test lets it go on. */
+    @Volatile var loadGate: CompletableDeferred<Unit>? = null
+
+    override suspend fun getPhotos(): List<Photo> {
+        loadGate?.await()
+        return error?.let { throw it } ?: photos
+    }
     override suspend fun getPhotoById(id: Long) = error?.let { throw it } ?: photos.find { it.id == id }
     override suspend fun delete(uris: List<Uri>): DeleteResult {
         error?.let { throw it }
@@ -54,11 +63,22 @@ internal class FakeExif : ExifDataSource {
     val metadata = ConcurrentHashMap<Uri, ExifMetadata>()
     val unreadable: MutableSet<Uri> = ConcurrentHashMap.newKeySet()
 
+    val reads = AtomicInteger()
+
     override suspend fun getMetadata(uri: Uri): ExifMetadata {
+        reads.incrementAndGet()
         if (uri in unreadable) throw IOException("unreadable")
         return metadata[uri] ?: ExifMetadata.EMPTY
     }
-    override fun hasLocationAccess() = true
+    @Volatile var locationAccess = true
+    override fun hasLocationAccess() = locationAccess
+}
+
+/** Answers for the sharing app; an unknown URI fails like a provider that lost the image. */
+internal class FakeUriSource : UriDataSource {
+    val answers = ConcurrentHashMap<Uri, () -> Photo>()
+
+    override fun getPhoto(uri: Uri): Photo = answers[uri]?.invoke() ?: throw IOException("gone")
 }
 
 internal class FakeStripper : MetadataStripper {
@@ -66,11 +86,21 @@ internal class FakeStripper : MetadataStripper {
     val exported = CopyOnWriteArrayList<Pair<Long, StripMode>>()
     /** When set, exports wait here until the test lets them go on. */
     @Volatile var gate: CountDownLatch? = null
+    /** Exports of photos with this ID or a higher one wait until they are cancelled. */
+    @Volatile var stallFrom = Long.MAX_VALUE
+    /** Counts exports that were told to stop while they waited at [gate]. */
+    val interrupted = AtomicInteger()
     @Volatile var result = ExportResult(mock(Uri::class.java), "clean.jpg")
 
     override fun createCleanCopy(photo: Photo, mode: StripMode, outputDir: String): Result<ExportResult> {
         exported += photo.id to mode
-        gate?.await(5, TimeUnit.SECONDS)
+        try {
+            gate?.await(5, TimeUnit.SECONDS)
+            if (photo.id >= stallFrom) Thread.sleep(5_000)
+        } catch (e: InterruptedException) {
+            interrupted.incrementAndGet()
+            return Result.failure(e)
+        }
         return failures[photo.id]?.let { Result.failure(it) } ?: Result.success(result)
     }
 }

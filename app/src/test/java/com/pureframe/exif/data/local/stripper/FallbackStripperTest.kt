@@ -23,6 +23,7 @@ import org.mockito.Mockito.`when`
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import kotlin.concurrent.thread
 
 /** Runs [FallbackStripper] with a stubbed decoder; real decoding needs a device. */
 class FallbackStripperTest {
@@ -120,5 +121,20 @@ class FallbackStripperTest {
             assertThrows(NotEnoughMemoryException::class.java) { strip() }
         }
         assertFalse(tempCopy.exists())
+    }
+
+    @Test
+    fun cancelledWhileWaiting_stops() {
+        // Only one image is converted at a time, so the second one waits for the first.
+        var second: Throwable? = null
+        decodesOf(4000, 3000, {
+            val waiting = thread { second = runCatching { strip() }.exceptionOrNull() }
+            val end = System.nanoTime() + 5_000_000_000
+            while (waiting.state !in setOf(Thread.State.TIMED_WAITING, Thread.State.BLOCKED) && System.nanoTime() < end) Thread.sleep(2)
+            waiting.interrupt()
+            waiting.join(5_000)
+            null
+        }) { assertThrows(IllegalArgumentException::class.java) { strip() } }
+        assertTrue("$second", second is InterruptedException)
     }
 }

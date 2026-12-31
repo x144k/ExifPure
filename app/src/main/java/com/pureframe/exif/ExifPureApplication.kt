@@ -13,15 +13,16 @@ class ExifPureApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        deleteStaleExportTempFiles()
+        deleteStaleExportFiles()
     }
 
     /**
      * Export temp files can outlive a killed process, and the fallback temp
-     * file holds a copy of the original image with its metadata. Remove any
-     * that are older than a few minutes, so a running export is never touched.
+     * file holds a copy of the original image with its metadata. A half-written
+     * clean copy can stay behind in the gallery folder too. Remove any that are
+     * older than a few minutes, so a running export is never touched.
      */
-    private fun deleteStaleExportTempFiles() {
+    private fun deleteStaleExportFiles() {
         Thread {
             val cutoff = System.currentTimeMillis() - STALE_TEMP_AGE_MS
             val prefixes = listOf(MetadataStripperImpl.TEMP_PREFIX, FallbackStripper.TEMP_PREFIX)
@@ -33,6 +34,7 @@ class ExifPureApplication : Application() {
                     file.delete()
                 }
             }
+            MetadataStripperImpl.deleteStalePendingCopies(this, cutoff)
         }.apply {
             name = "ExifPure-TempCleanup"
             isDaemon = true

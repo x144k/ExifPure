@@ -31,8 +31,10 @@ class ExifDataSourceImpl(private val context: Context) : ExifDataSource {
         val original = openOriginalOrNull(uri)
         if (original != null) return@withContext original.use { read(it, locationHidden = false) }
 
-        // MediaStore redacts location in this stream on Android 10+.
-        val hidden = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri.authority == MediaStore.AUTHORITY
+        // Without location access, MediaStore redacts location in this stream on Android 10+.
+        // With it, the stream is complete even when the original could not be opened.
+        val hidden = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri.authority == MediaStore.AUTHORITY &&
+            !hasMediaLocationPermission(context)
         resolver.openInputStream(uri)?.use { read(it, hidden) }
             ?: ExifMetadata.EMPTY.copy(locationHidden = hidden)
     }

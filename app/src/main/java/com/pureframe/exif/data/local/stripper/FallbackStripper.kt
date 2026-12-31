@@ -11,12 +11,15 @@ import android.net.Uri
 import android.os.Build
 import androidx.exifinterface.media.ExifInterface
 import com.pureframe.exif.data.local.MetadataStripper
+import com.pureframe.exif.data.model.ConverterBusyException
 import com.pureframe.exif.data.model.ImageTooLargeException
 import com.pureframe.exif.data.model.NotEnoughMemoryException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.math.roundToInt
 
 /**
@@ -47,9 +50,13 @@ object FallbackStripper {
 
     /**
      * One re-encode at a time. Each can hold a few hundred MB of bitmaps, and
-     * batch export runs several exports in parallel.
+     * batch export runs several exports in parallel. The wait is limited, so a
+     * decoder that never returns cannot hold up every later export, and it ends
+     * when the export is cancelled.
      */
-    private val renderLock = Any()
+    private val renderLock = ReentrantLock(true)
+
+    private const val RENDER_WAIT_SECONDS = 90L
 
     /** What the re-encode did, so the UI can tell the user. */
     data class Result(val downscaled: Boolean)
@@ -115,7 +122,8 @@ object FallbackStripper {
                 ExifInterface.ORIENTATION_NORMAL
             }
 
-            synchronized(renderLock) {
+            if (!renderLock.tryLock(RENDER_WAIT_SECONDS, TimeUnit.SECONDS)) throw ConverterBusyException()
+            try {
                 val rotatedBitmap = renderWithRetry(temp.path, width, height, orientation)
                 downscaled = width > 0 && height > 0 &&
                     maxOf(rotatedBitmap.width, rotatedBitmap.height) < maxOf(width, height)
@@ -150,6 +158,8 @@ object FallbackStripper {
                     // Explicitly recycle to prevent native OOM during batch exports.
                     rotatedBitmap.recycle()
                 }
+            } finally {
+                renderLock.unlock()
             }
         } finally {
             if (!temp.delete()) {

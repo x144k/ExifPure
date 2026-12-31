@@ -108,7 +108,9 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -148,19 +150,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
 
-/**
- * ViewModel for the gallery screen.
- *
- * Manages five distinct UI surfaces:
- * 1. **Photo grid** - loading, sorting, filtering (search, favorites, EXIF presence, GPS presence).
- * 2. **Selection mode** - long-press to enter; tap to toggle selection; batch actions (delete, share clean).
- * 3. **EXIF cache** - on-demand background scanning of EXIF/GPS presence for filter chips.
- * 4. **Batch export** - asynchronous export of multiple photos with progress and result reporting.
- * 5. **Album view** - group photos by bucket/album; browse albums and drill into individual albums.
- *
- * Mutable state is held in [MutableStateFlow] and exposed as read-only [StateFlow].
- * The [exifCache] is populated lazily when EXIF/GPS filters are first enabled.
- */
 private const val SORT_DATE_ADDED_DESC = "date_added_desc"
 private const val SORT_DATE_ADDED_ASC = "date_added_asc"
 private const val SORT_NAME_ASC = "name_asc"
@@ -179,6 +168,9 @@ private val ALBUM_TILE_SIZE = 140.dp
 
 private const val UNKNOWN_BUCKET_ID = "unknown"
 
+/** File names listed when some photos of a batch export fail. */
+private const val MAX_FAILED_NAMES = 3
+
 // Logs name the exception class only: messages can hold file names.
 private const val TAG = "GalleryViewModel"
 
@@ -191,6 +183,19 @@ private const val KEY_HAS_GPS = "filterHasGps"
 private const val KEY_PENDING_DELETE = "pendingDeleteUris"
 private const val KEY_DELETED_SO_FAR = "deletedSoFar"
 
+/**
+ * ViewModel for the gallery screen.
+ *
+ * Manages five distinct UI surfaces:
+ * 1. **Photo grid** - loading, sorting, filtering (search, favorites, EXIF presence, GPS presence).
+ * 2. **Selection mode** - long-press to enter; tap to toggle selection; batch actions (delete, share clean).
+ * 3. **EXIF cache** - on-demand background scanning of EXIF/GPS presence for filter chips.
+ * 4. **Batch export** - asynchronous export of multiple photos with progress and result reporting.
+ * 5. **Album view** - group photos by bucket/album; browse albums and drill into individual albums.
+ *
+ * Mutable state is held in [MutableStateFlow] and exposed as read-only [StateFlow].
+ * The [exifCache] is populated lazily when EXIF/GPS filters are first enabled.
+ */
 class GalleryViewModel(
     private val repository: PhotoRepository,
     private val savedStateHandle: SavedStateHandle
@@ -204,7 +209,7 @@ class GalleryViewModel(
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
     private val _error = MutableStateFlow<Int?>(null)
-    /** String resource for a load failure, shown in place of the grid. */
+    /** String resource for a load failure, shown in place of an empty grid or as a snackbar over the photos. */
     val error: StateFlow<Int?> = _error.asStateFlow()
 
     // Album list
@@ -222,8 +227,10 @@ class GalleryViewModel(
     private val _selectedIds = MutableStateFlow<Set<Long>>(emptySet())
     val selectedIds: StateFlow<Set<Long>> = _selectedIds.asStateFlow()
 
-    val isSelectionMode: StateFlow<Boolean> = _selectedIds
-        .map { it.isNotEmpty() }
+    // A selection can outlive the photo list (see refresh); there is nothing to act on then.
+    val isSelectionMode: StateFlow<Boolean> = combine(_selectedIds, _photos) { ids, photos ->
+        ids.isNotEmpty() && photos.isNotEmpty()
+    }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     // Favorites
@@ -246,6 +253,11 @@ class GalleryViewModel(
 
     private val _isScanningExif = MutableStateFlow(false)
     val isScanningExif: StateFlow<Boolean> = _isScanningExif.asStateFlow()
+
+    // Whether the cached GPS results were read with location access. Kept here
+    // rather than in the screen, which the app lock can remove while access is
+    // granted on the photo screen or in system settings.
+    private var hadLocationAccess = repository.hasLocationAccess()
 
     // Filter state
     private val _showFavoritesOnly = MutableStateFlow(savedStateHandle[KEY_FAVORITES_ONLY] ?: false)
@@ -296,8 +308,8 @@ class GalleryViewModel(
     val defaultStripModeFlow: StateFlow<StripMode> = _defaultStripMode.asStateFlow()
     val defaultStripMode: StripMode get() = _defaultStripMode.value
 
-    // Derived photo list computed off the main thread.
-    val displayedPhotos: StateFlow<List<Photo>> = combine(
+    // Derived photo list, and how many photos the EXIF filters could not judge, computed off the main thread.
+    private val filtered: StateFlow<Pair<List<Photo>, Int>> = combine(
         combine(_photos, _sortOrder, _searchQuery, ::Triple),
         combine(_showFavoritesOnly, _filterWithExif, _filterHasGps, ::Triple),
         combine(_favoriteIds, _exifCache, _currentAlbum, ::Triple)
@@ -311,7 +323,7 @@ class GalleryViewModel(
         }
 
         val trimmed = query.trim().lowercase()
-        sorted.filter { photo ->
+        val candidates = sorted.filter { photo ->
             val matchesSearch = trimmed.isEmpty() ||
                     photo.displayName.lowercase().contains(trimmed) ||
                     (photo.bucketDisplayName?.lowercase()?.contains(trimmed) ?: false)
@@ -321,19 +333,26 @@ class GalleryViewModel(
 
             val matchesFavorites = !favoritesOnly || photo.id in favoriteIds
 
-            val matchesExif = if (withExif) {
-                exifCache[photo.id]?.hasExif == true
-            } else true
-
-            val matchesGps = if (hasGps) {
-                exifCache[photo.id]?.hasGps == true
-            } else true
-
-            matchesSearch && matchesAlbum && matchesFavorites && matchesExif && matchesGps
+            matchesSearch && matchesAlbum && matchesFavorites
         }
+        val shown = candidates.filter { photo ->
+            val exif = exifCache[photo.id]
+            (!withExif || exif?.hasExif == true) && (!hasGps || exif?.hasGps == true)
+        }
+        val unreadable = if (withExif || hasGps) candidates.count { exifCache[it.id]?.scanFailed == true } else 0
+        shown to unreadable
     }
         .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList<Photo>() to 0)
+
+    val displayedPhotos: StateFlow<List<Photo>> = filtered
+        .map { (photos, _) -> photos }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Photos an active EXIF or GPS filter leaves out only because their EXIF could not be read. */
+    val unreadableCount: StateFlow<Int> = filtered
+        .map { (_, unreadable) -> unreadable }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     // Serialize favorite mutations and EXIF cache launch so concurrent calls cannot
     // corrupt local state or start redundant scans.
@@ -415,6 +434,7 @@ class GalleryViewModel(
             _error.value = null
             try {
                 val list = repository.getPhotos()
+                val hadPhotos = _photos.value.isNotEmpty()
                 _photos.value = list
                 _albums.value = buildAlbums(list)
                 albumToRestore?.let { id ->
@@ -426,11 +446,13 @@ class GalleryViewModel(
                 val currentIds = list.map { it.id }.toSet()
 
                 // Invalidate EXIF cache entries for photos that no longer exist.
-                _exifCache.value = _exifCache.value.filterKeys { it in currentIds }
+                _exifCache.update { cache -> cache.filterKeys { it in currentIds } }
 
                 // Drop selections that point to deleted photos. Atomic, because the saved
                 // selection is restored on another thread and may land at the same moment.
-                _selectedIds.update { it.intersect(currentIds) }
+                // Android restarts the app when photo access is revoked, and the first list
+                // is then empty although nothing was deleted, so the selection stays.
+                if (list.isNotEmpty() || hadPhotos) _selectedIds.update { it.intersect(currentIds) }
 
                 if (_filterWithExif.value || _filterHasGps.value) ensureExifCache(force = true)
             } catch (e: CancellationException) {
@@ -438,9 +460,9 @@ class GalleryViewModel(
             } catch (e: Exception) {
                 _error.value = R.string.gallery_load_failed
                 Log.e(TAG, "Failed to load photos: ${e.javaClass.simpleName}")
-            } finally {
-                _isLoading.value = false
             }
+            // Not in a finally: a cancelled refresh was replaced by a newer one that is still loading.
+            _isLoading.value = false
         }
     }
 
@@ -600,6 +622,19 @@ class GalleryViewModel(
     fun hasLocationAccess(): Boolean = repository.hasLocationAccess()
 
     /**
+     * Scans again once location access turns on, wherever it was granted, because
+     * earlier reads saw redacted location. Called whenever the gallery is shown.
+     */
+    fun syncLocationAccess() {
+        val granted = repository.hasLocationAccess()
+        if (granted && !hadLocationAccess) rescanExif()
+        hadLocationAccess = granted
+    }
+
+    /** Clears the error after it was shown over the photos. */
+    fun consumeError() { _error.value = null }
+
+    /**
      * Ensures the EXIF cache is populated.
      *
      * This is a lazy background operation guarded by a mutex so rapid toggles
@@ -617,7 +652,8 @@ class GalleryViewModel(
         viewModelScope.launch(Dispatchers.Default) {
             exifCacheMutex.withLock {
                 if (force) {
-                    exifCacheJob?.cancel()
+                    // Joined, or the old scan could still write after rescanExif clears the cache.
+                    exifCacheJob?.cancelAndJoin()
                     exifCacheJob = null
                 }
 
@@ -675,10 +711,9 @@ class GalleryViewModel(
 
     /**
      * Discards cached GPS results, and scans again if a filter needs them (badges
-     * refill as photos are read). Called after the user grants location access,
-     * because earlier reads saw redacted location.
+     * refill as photos are read).
      */
-    fun rescanExif() {
+    private fun rescanExif() {
         viewModelScope.launch(Dispatchers.Default) {
             exifCacheMutex.withLock {
                 // Wait for the old scan to stop before clearing, or it could write
@@ -864,6 +899,8 @@ class GalleryViewModel(
                 val success = results.count { it.isSuccess }
                 val failed = results.size - success
                 val uris = results.mapNotNull { it.getOrNull() }
+                // Results come back in the order of the photos.
+                val failedNames = photos.zip(results).mapNotNull { (photo, result) -> photo.displayName.takeIf { result.isFailure } }
                 val firstException = results.firstOrNull { it.isFailure }?.exceptionOrNull()
                 val reasonId = ExportErrors.userMessage(firstException, mode, ExportOrigin.GALLERY)
                 val reason = UiText.Res(reasonId)
@@ -872,7 +909,7 @@ class GalleryViewModel(
                     success == 0 && failed > 0 && reasonId == R.string.export_failed -> reason
                     success == 0 && failed > 0 -> UiText.Res(R.string.gallery_export_failed, listOf(reason))
                     success > 0 && failed > 0 ->
-                        UiText.Plural(R.plurals.gallery_export_partial, failed, listOf(success, failed, reason))
+                        UiText.Plural(R.plurals.gallery_export_partial, failed, listOf(success, failed, nameList(failedNames), reason))
                     else -> UiText.Plural(R.plurals.gallery_exported_count, success)
                 }
                 _shareUris.value = uris
@@ -888,6 +925,13 @@ class GalleryViewModel(
                 _batchProgress.value = false
             }
         }
+    }
+
+    /** The first few of [names] as a message argument, so the text still fits a snackbar. */
+    private fun nameList(names: List<String>): Any {
+        val shown = names.take(MAX_FAILED_NAMES).joinToString()
+        val more = names.size - MAX_FAILED_NAMES
+        return if (more > 0) UiText.Plural(R.plurals.gallery_export_failed_more, more, listOf(shown, more)) else shown
     }
 
     /** Clears the pending share URIs after the system share sheet has been launched. */
@@ -947,7 +991,9 @@ fun GalleryScreen(
     val hapticEnabled by viewModel.hapticEnabledFlow.collectAsState()
     val defaultStripMode by viewModel.defaultStripModeFlow.collectAsState()
     val displayedPhotos by viewModel.displayedPhotos.collectAsState()
+    val unreadableCount by viewModel.unreadableCount.collectAsState()
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
@@ -974,25 +1020,13 @@ fun GalleryScreen(
         if (grants.values.any { it }) viewModel.refresh()
     }
 
-    // Cached GPS results were read while location was hidden, so rescan whenever
-    // access turns on, wherever it was granted: here, on the photo detail screen
-    // or in system settings. Saveable so a recreated activity still notices.
-    var mediaLocationGranted by rememberSaveable {
-        mutableStateOf(viewModel.hasLocationAccess())
-    }
-    fun syncMediaLocationAccess() {
-        val granted = viewModel.hasLocationAccess()
-        if (granted && !mediaLocationGranted) viewModel.rescanExif()
-        mediaLocationGranted = granted
-    }
-
     // Location access is requested only when the user asks for GPS information.
     // A refusal (or a permission Android no longer asks for) would otherwise
     // look like nothing happened.
     val mediaLocationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        syncMediaLocationAccess()
+        viewModel.syncLocationAccess()
         if (!granted) scope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.location_denied)) }
     }
 
@@ -1034,13 +1068,25 @@ fun GalleryScreen(
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshFavorites()
-        syncMediaLocationAccess()
+        viewModel.syncLocationAccess()
     }
 
+    LaunchedEffect(error, photos.isEmpty()) {
+        val message = error
+        if (message != null && photos.isNotEmpty()) {
+            snackbarHostState.showSnackbar(resources.getString(message))
+            viewModel.consumeError()
+        }
+    }
+
+    // The share sheet opens at the same moment and would cover the message until it
+    // times out, so it starts over once the gallery is in front again.
     LaunchedEffect(batchResult) {
         batchResult?.let {
-            snackbarHostState.showSnackbar(it.asString(resources))
-            viewModel.consumeBatchResult()
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                snackbarHostState.showSnackbar(it.asString(resources))
+                viewModel.consumeBatchResult()
+            }
         }
     }
 
@@ -1195,6 +1241,7 @@ fun GalleryScreen(
                         selectedIds = selectedIds,
                         favoriteIds = favoriteIds,
                         exifCache = exifCache,
+                        unreadableCount = unreadableCount,
                         isSelectionMode = isSelectionMode,
                         isScanningExif = isScanningExif,
                         hapticEnabled = hapticEnabled,
@@ -1498,6 +1545,7 @@ private fun PhotoGrid(
     selectedIds: Set<Long>,
     favoriteIds: Set<Long>,
     exifCache: Map<Long, ExifSummary>,
+    unreadableCount: Int,
     isSelectionMode: Boolean,
     isScanningExif: Boolean,
     hapticEnabled: Boolean,
@@ -1534,6 +1582,15 @@ private fun PhotoGrid(
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     Text(stringResource(R.string.gallery_scanning), style = MaterialTheme.typography.bodySmall)
                 }
+            }
+            // A photo that could not be read may well hold location, so the filters must not drop it silently.
+            if (unreadableCount > 0) {
+                Text(
+                    pluralStringResource(R.plurals.gallery_exif_unreadable, unreadableCount, unreadableCount),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
             }
         }
         LazyVerticalGrid(

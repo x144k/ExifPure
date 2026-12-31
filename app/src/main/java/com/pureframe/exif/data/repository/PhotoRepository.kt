@@ -15,11 +15,13 @@ import com.pureframe.exif.data.model.ExportResult
 import com.pureframe.exif.data.model.Photo
 import com.pureframe.exif.data.model.StripMode
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
@@ -32,6 +34,10 @@ class PhotoRepository(
     // Singleton dispatcher so the 4-way concurrency cap is respected across
     // multiple concurrent batchExport calls, not just within one invocation.
     private val exportDispatcher = Dispatchers.IO.limitedParallelism(4)
+
+    // Images from other apps are read through those apps, which can stall for good.
+    // They get threads of their own, so a hung app cannot use up the ones above.
+    private val sharedExportDispatcher = Dispatchers.IO.limitedParallelism(4)
 
     // Preference writes run one at a time in the order they were made, so two
     // quick taps on the same setting cannot land out of order.
@@ -51,23 +57,34 @@ class PhotoRepository(
         exif.getMetadata(uri)
     }
 
-    suspend fun exportClean(photo: Photo, mode: StripMode = StripMode.ALL): Result<ExportResult> {
-        return withContext(exportDispatcher) {
-            val result = stripper.createCleanCopy(photo, mode, outputDir = prefs.outputDirName)
-            val exportResult = result.getOrNull()
-            if (exportResult != null) {
-                try {
-                    logExport(photo, exportResult.filename, mode)
-                } catch (e: Exception) {
-                    // Logging must not crash or break the export Result contract.
-                    // Re-throw cancellation so callers can clean up properly.
-                    if (e is CancellationException) throw e
-                    // The class name only: messages can hold file names.
-                    Log.w(TAG, "Export logging failed: ${e.javaClass.simpleName}")
-                }
+    suspend fun exportClean(photo: Photo, mode: StripMode = StripMode.ALL): Result<ExportResult> =
+        export(photo, mode, exportDispatcher)
+
+    /** [exportClean] for an image that another app shared. */
+    suspend fun exportShared(photo: Photo, mode: StripMode): Result<ExportResult> =
+        export(photo, mode, sharedExportDispatcher)
+
+    // Interruptible, so a cancelled export stops waiting for its turn to convert
+    // and does not save a copy nobody is told about.
+    private suspend fun export(photo: Photo, mode: StripMode, dispatcher: CoroutineDispatcher): Result<ExportResult> {
+        return runInterruptible(dispatcher) { exportAndLog(photo, mode) }
+    }
+
+    /** Blocking. Logs right after the copy is saved, so a batch cancelled halfway still lists what it saved. */
+    private fun exportAndLog(photo: Photo, mode: StripMode): Result<ExportResult> {
+        val result = stripper.createCleanCopy(photo, mode, outputDir = prefs.outputDirName)
+        result.getOrNull()?.let { exported ->
+            try {
+                logExport(photo, exported.filename, mode)
+            } catch (e: Exception) {
+                // Logging must not crash or break the export Result contract.
+                // Re-throw cancellation so callers can clean up properly.
+                if (e is CancellationException) throw e
+                // The class name only: messages can hold file names.
+                Log.w(TAG, "Export logging failed: ${e.javaClass.simpleName}")
             }
-            result
         }
+        return result
     }
 
     suspend fun batchExport(photos: List<Photo>, mode: StripMode): List<Result<Uri>> {
@@ -79,7 +96,7 @@ class PhotoRepository(
                 chunk.map { photo ->
                     async(exportDispatcher) {
                         try {
-                            stripper.createCleanCopy(photo, mode, outputDir = prefs.outputDirName)
+                            runInterruptible { exportAndLog(photo, mode) }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -90,22 +107,11 @@ class PhotoRepository(
             }
         }
 
-        withContext(Dispatchers.IO) {
-            exportResults.forEachIndexed { index, result ->
-                result.getOrNull()?.let { exportResult ->
-                    try {
-                        logExport(photos[index], exportResult.filename, mode)
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
-                        Log.w(TAG, "Export logging failed: ${e.javaClass.simpleName}")
-                    }
-                }
-            }
-        }
-
         return exportResults.map { it.map { r -> r.uri } }
     }
 
+    // Adding an entry rewrites the whole list, so parallel exports take turns.
+    @Synchronized
     private fun logExport(photo: Photo, exportedName: String, mode: StripMode) {
         prefs.addExportLog(ExportLogEntry(
             id = UUID.randomUUID().toString(),

@@ -17,6 +17,7 @@ import com.pureframe.exif.data.repository.testPhoto
 import com.pureframe.exif.ui.UiText
 import com.pureframe.exif.ui.screens.onMain
 import com.pureframe.exif.ui.screens.waitUntil
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -117,6 +118,24 @@ class GalleryViewModelTest {
         waitUntil("the selection") { vm.selectedIds.value == setOf(2L) }
     }
 
+    @Test
+    fun selection_survivesRevokedPhotoAccess() {
+        // Android restarts the app when access goes away, and then returns no photos.
+        prefs.setSelectedIds(setOf(1, 2))
+        mediaStore.photos = emptyList()
+        val vm = loaded()
+        // Loads after the selection is back, whichever of the two came first at the start.
+        onMain { vm.refresh() }
+        waitUntil("the empty list") { !vm.isLoading.value }
+        assertEquals(setOf(1L, 2L), vm.selectedIds.value)
+        assertEquals(setOf(1L, 2L), prefs.getSelectedIds())
+        assertFalse(vm.isSelectionMode.value)
+
+        mediaStore.photos = photos.drop(1)
+        vm.refresh()
+        waitUntil("the selection") { vm.isSelectionMode.value && vm.selectedIds.value == setOf(2L) }
+    }
+
     // Batch export
 
     @Test
@@ -147,9 +166,22 @@ class GalleryViewModelTest {
         vm.batchExportAndShare(StripMode.GPS_ONLY)
 
         val reason = UiText.Res(R.string.export_error_gps_unsafe_default)
-        assertEquals(UiText.Plural(R.plurals.gallery_export_partial, 1, listOf(2, 1, reason)), vm.waitForResult())
+        assertEquals(UiText.Plural(R.plurals.gallery_export_partial, 1, listOf(2, 1, "a.jpg", reason)), vm.waitForResult())
         assertEquals(List(2) { stripper.result.uri }, vm.shareUris.value)
         assertEquals(emptySet<Long>(), vm.selectedIds.value)
+    }
+
+    @Test
+    fun batchExport_manyFailures_firstNamesListed() {
+        mediaStore.photos = List(6) { testPhoto(it.toLong(), "$it.jpg") }
+        for (id in 1L..5L) stripper.failures[id] = IOException("broken")
+        val vm = loaded()
+        mediaStore.photos.forEach { vm.toggleSelection(it.id) }
+        vm.batchExportAndShare(StripMode.ALL)
+
+        val names = UiText.Plural(R.plurals.gallery_export_failed_more, 2, listOf("1.jpg, 2.jpg, 3.jpg", 2))
+        val reason = UiText.Res(R.string.export_failed)
+        assertEquals(UiText.Plural(R.plurals.gallery_export_partial, 5, listOf(1, 5, names, reason)), vm.waitForResult())
     }
 
     @Test
@@ -217,6 +249,22 @@ class GalleryViewModelTest {
         vm.refresh()
         waitUntil("the photos") { vm.photos.value == photos && !vm.isLoading.value }
         assertNull(vm.error.value)
+    }
+
+    @Test
+    fun refresh_replaced_keepsSpinner() {
+        val vm = loaded()
+        val gate = CompletableDeferred<Unit>()
+        mediaStore.loadGate = gate
+        onMain { vm.refresh() }
+        waitUntil("the first refresh") { vm.isLoading.value }
+        onMain { vm.refresh() }
+        repeat(50) {
+            assertTrue("The second refresh is still loading", vm.isLoading.value)
+            Thread.sleep(2)
+        }
+        gate.complete(Unit)
+        waitUntil("the end") { !vm.isLoading.value }
     }
 
     @Test
@@ -288,14 +336,20 @@ class GalleryViewModelTest {
         val vm = loaded()
         vm.setFilterHasGps(true)
         waitUntil("the failed read") { vm.exifCache.value[1]?.scanFailed == true }
+        waitUntil("the count") { vm.unreadableCount.value == 1 }
+        vm.onSearchQueryChange("a.jpg")
+        waitUntil("no unreadable photo in the search") { vm.unreadableCount.value == 0 }
+        vm.clearSearch()
 
         exif.unreadable.clear()
         vm.refresh()
         vm.waitForShown(1)
+        waitUntil("the count to clear") { vm.unreadableCount.value == 0 }
     }
 
     @Test
-    fun rescanExif_dropsRedactedResults() {
+    fun locationAllowed_dropsRedactedResults() {
+        exif.locationAccess = false
         // Before location access, Android hides the coordinates from the first scan.
         exif.metadata[photos[0].uri] = ExifMetadata.EMPTY.copy(hasExif = true, locationHidden = true)
         val vm = loaded()
@@ -304,7 +358,9 @@ class GalleryViewModelTest {
         vm.waitForShown()
 
         exif.metadata[photos[0].uri] = withGps
-        vm.rescanExif()
+        vm.syncLocationAccess()
+        exif.locationAccess = true
+        vm.syncLocationAccess()
         vm.waitForShown(1)
     }
 

@@ -63,6 +63,40 @@ class DetailViewModelTest {
     }
 
     @Test
+    fun locationAllowedElsewhere_readAgain() {
+        exif.locationAccess = false
+        val vm = loaded()
+        val seen = original.copy(altitudeMeters = 5.0)
+        exif.metadata[photo.uri] = seen
+        onMain { vm.syncLocationAccess() }
+        assertEquals("Still no access", original, vm.exif.value)
+
+        exif.locationAccess = true
+        onMain { vm.syncLocationAccess() }
+        waitUntil("the new EXIF") { vm.exif.value == seen }
+    }
+
+    @Test
+    fun failedReadAfterAllow_canBeRetried() {
+        exif.locationAccess = false
+        val vm = loaded()
+        exif.unreadable += photo.uri
+        exif.locationAccess = true
+        val before = exif.reads.get()
+        onMain { vm.syncLocationAccess() }
+        waitUntil("the failed read") { exif.reads.get() > before }
+        assertEquals("The old EXIF stays", original, vm.exif.value)
+
+        val seen = original.copy(altitudeMeters = 5.0)
+        exif.metadata[photo.uri] = seen
+        exif.unreadable.clear()
+        waitUntil("the retry") {
+            onMain { vm.syncLocationAccess() }
+            vm.exif.value == seen
+        }
+    }
+
+    @Test
     fun load_missingPhoto_notFound() {
         mediaStore.photos = emptyList()
         val vm = viewModel()
@@ -80,6 +114,7 @@ class DetailViewModelTest {
 
     @Test
     fun unreadableExif_reportedUntilReloadWorks() {
+        exif.locationAccess = false
         exif.unreadable += photo.uri
         val vm = viewModel()
         waitUntil("the failed read") { vm.exifUnreadable.value }
@@ -88,7 +123,8 @@ class DetailViewModelTest {
 
         exif.metadata[photo.uri] = original
         exif.unreadable.clear()
-        vm.reloadExif()
+        exif.locationAccess = true
+        onMain { vm.syncLocationAccess() }
         waitUntil("the reload") { !vm.exifUnreadable.value }
         assertEquals(original, vm.exif.value)
     }

@@ -1,10 +1,12 @@
 package com.pureframe.exif.data.local
 
 import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
@@ -98,6 +100,16 @@ class MetadataStripperImpl(
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         put(MediaStore.Images.Media.RELATIVE_PATH, relativePath)
                         put(MediaStore.Images.Media.IS_PENDING, 1)
+                    } else {
+                        // Before Android 10, MediaStore ignores the name above and saves
+                        // everything as Pictures/<time>.jpg unless it is given a path. It
+                        // creates the file itself, but not the folder.
+                        @Suppress("DEPRECATION")
+                        val pictures = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+                        val dir = File(pictures, safeDir)
+                        dir.mkdirs()
+                        @Suppress("DEPRECATION")
+                        put(MediaStore.Images.Media.DATA, File(dir, randomName).path)
                     }
                 }
 
@@ -121,6 +133,10 @@ class MetadataStripperImpl(
                     values.put(MediaStore.Images.Media.IS_PENDING, 0)
                     resolver.update(uri, values, null, null)
                 }
+
+                // Cancelled meanwhile, for example because the share screen stopped
+                // waiting and reported a failure. The cleanup below removes the copy.
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
 
                 success = true
                 Result.success(
@@ -222,6 +238,41 @@ class MetadataStripperImpl(
 
         /** Prefix of export temp files; [com.pureframe.exif.ExifPureApplication] removes stale ones. */
         const val TEMP_PREFIX = "clean"
+
+        /**
+         * Removes copies that a killed process left half-written. They stay hidden
+         * from every other app, and Android itself only clears them after a week.
+         * Only rows created before [cutoffMs] go, so a running export is not touched.
+         */
+        fun deleteStalePendingCopies(context: Context, cutoffMs: Long) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+            val resolver = context.contentResolver
+            val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val projection = arrayOf(MediaStore.Images.Media._ID)
+            val selection = "${MediaStore.Images.Media.IS_PENDING} = 1 AND " +
+                "${MediaStore.Images.Media.OWNER_PACKAGE_NAME} = ? AND ${MediaStore.Images.Media.DATE_ADDED} < ?"
+            val args = arrayOf(context.packageName, (cutoffMs / 1000).toString())
+            try {
+                val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val query = Bundle().apply {
+                        putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
+                        putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, args)
+                        putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_ONLY)
+                    }
+                    resolver.query(collection, projection, query, null)
+                } else {
+                    @Suppress("DEPRECATION")
+                    resolver.query(MediaStore.setIncludePending(collection), projection, selection, args, null)
+                }
+                cursor?.use {
+                    while (it.moveToNext()) {
+                        resolver.delete(ContentUris.withAppendedId(collection, it.getLong(0)), null, null)
+                    }
+                }
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Failed to remove unfinished copies: ${e.javaClass.simpleName}")
+            }
+        }
 
         fun sanitizeOutputDir(dir: String): String {
             val trimmed = dir.trim()

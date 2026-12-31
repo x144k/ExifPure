@@ -7,6 +7,7 @@ import com.pureframe.exif.data.local.EncryptedPreferenceStorage
 import com.pureframe.exif.data.local.ExifDataSourceImpl
 import com.pureframe.exif.data.local.MediaStoreDataSourceImpl
 import com.pureframe.exif.data.local.MetadataStripperImpl
+import com.pureframe.exif.data.local.UriDataSourceImpl
 import com.pureframe.exif.data.repository.PhotoRepository
 import com.pureframe.exif.ui.screens.lock.SystemDialogGrace
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +22,7 @@ class AppContainer(context: Context) {
     // The init block below forces that first access on a background thread.
     val prefs = EncryptedPreferenceStorage(appContext)
     val mediaStore by lazy { MediaStoreDataSourceImpl(appContext.contentResolver) }
+    val sharedImages by lazy { UriDataSourceImpl(appContext.contentResolver) }
     val exif by lazy { ExifDataSourceImpl(appContext) }
     val stripper by lazy { MetadataStripperImpl(appContext, prefs) }
 

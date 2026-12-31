@@ -5,13 +5,17 @@ import com.pureframe.exif.data.model.DeleteResult
 import com.pureframe.exif.data.model.StripMode
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
 
 class PhotoRepositoryTest {
 
@@ -138,5 +142,50 @@ class PhotoRepositoryTest {
         writes.joinAll()
 
         assertEquals("gps", prefs.defaultStripMode)
+    }
+
+    @Test
+    fun hungSharingApp_doesNotBlockOwnExports() = runBlocking {
+        val gate = CountDownLatch(1)
+        val stripper = FakeStripper().apply { this.gate = gate }
+        val repo = PhotoRepository(FakeMediaStore(), FakeExif(), stripper, FakePrefs())
+        // More stalled shares than there are export threads.
+        val shares = List(6) { launch(Dispatchers.IO) { repo.exportShared(testPhoto(it.toLong()), StripMode.ALL) } }
+        while (stripper.exported.size < 4) delay(2)
+
+        stripper.gate = null
+        val own = withTimeoutOrNull(3_000) { repo.exportClean(testPhoto(10), StripMode.ALL) }
+        gate.countDown()
+        shares.forEach { it.join() }
+        assertTrue("$own", own?.isSuccess == true)
+    }
+
+    @Test
+    fun cancelledExport_isInterrupted() = runBlocking {
+        val stripper = FakeStripper().apply { gate = CountDownLatch(1) }
+        val prefs = FakePrefs()
+        val repo = PhotoRepository(FakeMediaStore(), FakeExif(), stripper, prefs)
+        val exports = listOf(
+            launch(Dispatchers.IO) { repo.exportClean(testPhoto(1), StripMode.ALL) },
+            launch(Dispatchers.IO) { repo.batchExport(listOf(testPhoto(2)), StripMode.ALL) }
+        )
+        while (stripper.exported.size < 2) delay(2)
+
+        exports.forEach { it.cancelAndJoin() }
+        assertEquals(2, stripper.interrupted.get())
+        assertTrue(prefs.getExportLogs().isEmpty())
+    }
+
+    @Test
+    fun cancelledBatch_logsCopiesAlreadySaved() = runBlocking {
+        val prefs = FakePrefs()
+        val stripper = FakeStripper()
+        val repo = PhotoRepository(FakeMediaStore(), FakeExif(), stripper, prefs)
+        // The first chunk of 50 finishes, then the second one stalls.
+        stripper.stallFrom = 51
+        val batch = launch(Dispatchers.IO) { repo.batchExport(List(60) { testPhoto(it + 1L) }, StripMode.ALL) }
+        while (stripper.exported.size < 51) delay(2)
+        batch.cancelAndJoin()
+        assertEquals(50, prefs.getExportLogs().size)
     }
 }

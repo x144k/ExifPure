@@ -166,8 +166,17 @@
     <string name="gallery_export_failed">Export failed: %s</string>
     <!-- Counted by the number that failed. -->
     <plurals name="gallery_export_partial">
-        <item quantity="one">Exported %1$d, %2$d failed: %3$s</item>
-        <item quantity="other">Exported %1$d, %2$d failed: %3$s</item>
+        <item quantity="one">Exported %1$d, %2$d failed (%3$s): %4$s</item>
+        <item quantity="other">Exported %1$d, %2$d failed (%3$s): %4$s</item>
+    </plurals>
+    <!-- File names of failed photos, then how many more there are. -->
+    <plurals name="gallery_export_failed_more">
+        <item quantity="one">%1$s and %2$d more</item>
+        <item quantity="other">%1$s and %2$d more</item>
+    </plurals>
+    <plurals name="gallery_exif_unreadable">
+        <item quantity="one">%d photo could not be checked</item>
+        <item quantity="other">%d photos could not be checked</item>
     </plurals>
     <plurals name="gallery_exported_count">
         <item quantity="one">Exported %d clean copy</item>
@@ -228,6 +237,11 @@
     <string name="export_error_verification">Export stopped: the clean copy still contained metadata</string>
     <string name="export_error_verification_gps">Export stopped: the clean copy still contained metadata. Use Remove All Metadata.</string>
     <string name="export_error_verification_gps_default">Export stopped: the clean copy still contained metadata. Set the default strip mode to Remove All Metadata in Settings.</string>
+    <string name="export_error_unchecked">Export stopped: the clean copy could not be checked</string>
+    <string name="export_error_unchecked_gps">Export stopped: the clean copy could not be checked. Use Remove All Metadata.</string>
+    <string name="export_error_unchecked_gps_default">Export stopped: the clean copy could not be checked. Set the default strip mode to Remove All Metadata in Settings.</string>
+    <string name="export_error_busy">Another image is still being converted. Try again in a moment.</string>
+    <string name="export_error_timeout">This image took too long to process</string>
     <string name="export_error_unreadable">Unable to read this image</string>
     <string name="export_error_storage">Unable to save to device storage</string>
     <string name="export_error_corrupted">Unsupported or corrupted image</string>

@@ -70,9 +70,7 @@ class ShareActivity : androidx.fragment.app.FragmentActivity() {
             this,
             ShareViewModel.Factory(
                 repository = container.repository,
-                // Use the application resolver to avoid leaking the Activity
-                // across configuration changes.
-                resolver = applicationContext.contentResolver,
+                sharedImages = container.sharedImages,
                 uris = uris
             )
         )[ShareViewModel::class.java]
@@ -267,7 +265,7 @@ class ShareActivity : androidx.fragment.app.FragmentActivity() {
             }
         }
         // Only the scheme is checked here. The MIME type check calls into the
-        // sending app's provider, so ShareViewModel does it off the main thread.
+        // sending app's provider, so UriDataSource does it off the main thread.
         return uris.filterIsInstance<Uri>().distinct().filter { it.scheme == "content" }
     }
 

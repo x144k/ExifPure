@@ -7,7 +7,7 @@ import java.io.EOFException
 /**
  * Thrown when an input image exceeds the maximum allowed export size.
  * Used uniformly across [com.pureframe.exif.data.local.MetadataStripper], [com.pureframe.exif.data.local.stripper.FallbackStripper],
- * and [com.pureframe.exif.ui.screens.share.ShareViewModel] so that callers
+ * and [com.pureframe.exif.data.local.UriDataSource] so that callers
  * can surface a consistent user-facing message.
  */
 class ImageTooLargeException(message: String = "Image exceeds 200 MB size limit") : Exception(message)
@@ -24,6 +24,15 @@ class GpsStripUnsafeException(message: String) : Exception(message)
  * metadata that the selected strip mode must remove. The copy is discarded.
  */
 class ExportVerificationException(message: String) : Exception(message)
+
+/** Thrown when a finished clean copy cannot be read or walked, so nothing about it is known. It is discarded too. */
+class ExportUncheckedException(message: String) : Exception(message)
+
+/** Thrown when an export gives up waiting for another image's re-encode. */
+class ConverterBusyException(message: String = "Another image is still being converted") : Exception(message)
+
+/** Thrown when an item shared by another app is not an image. */
+class NotAnImageException(message: String = "Shared item is not an image") : Exception(message)
 
 /** Thrown when a re-encode still runs out of memory after retrying at a smaller size. */
 class NotEnoughMemoryException(message: String = "Not enough memory to convert this image") : Exception(message)
@@ -65,6 +74,13 @@ object ExportErrors {
                 canPickMode -> R.string.export_error_verification_gps
                 else -> R.string.export_error_verification_gps_default
             }
+            // GPS Only also keeps damaged EXIF that cannot be read back.
+            is ExportUncheckedException -> when {
+                mode != StripMode.GPS_ONLY -> R.string.export_error_unchecked
+                canPickMode -> R.string.export_error_unchecked_gps
+                else -> R.string.export_error_unchecked_gps_default
+            }
+            is ConverterBusyException -> R.string.export_error_busy
             is SourceUnreadableException -> R.string.export_error_unreadable
             is NotEnoughMemoryException -> R.string.export_error_no_memory
             is StorageWriteException -> R.string.export_error_storage

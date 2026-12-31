@@ -34,6 +34,14 @@ class ExportErrorsTest {
     }
 
     @Test
+    fun unchecked_gpsOnly_suggestsAllMetadata() {
+        val error = ExportUncheckedException("x")
+        assertEquals(R.string.export_error_unchecked, message(error))
+        assertEquals(R.string.export_error_unchecked_gps, message(error, StripMode.GPS_ONLY))
+        assertEquals(R.string.export_error_unchecked_gps_default, message(error, StripMode.GPS_ONLY, ExportOrigin.SHARE))
+    }
+
+    @Test
     fun verification_gpsOnly_suggestsAllMetadata() {
         val error = ExportVerificationException("x")
         assertEquals(R.string.export_error_verification_gps, message(error, StripMode.GPS_ONLY))

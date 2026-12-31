@@ -52,6 +52,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,6 +74,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -93,6 +95,7 @@ import com.pureframe.exif.ui.UiText
 import com.pureframe.exif.ui.asString
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -225,28 +228,36 @@ class DetailViewModel(
                 return@launch
             }
             _photo.value = p
-            // The file can disappear or be unreadable between query and read.
-            _exif.value = try {
-                repository.getExif(p)
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                Log.w(TAG, "Failed to read EXIF: ${e.javaClass.simpleName}")
-                _exifUnreadable.value = true
-                null
-            }
+            readExif(p)
         }
     }
 
-    /** Reads EXIF again, for example after the user grants location access. */
-    fun reloadExif() {
-        val p = _photo.value ?: return
-        viewModelScope.launch {
+    // Whether the EXIF on screen was read with location access.
+    private var hadLocationAccess = repository.hasLocationAccess()
+    private var exifJob: Job? = null
+
+    /** Reads EXIF again once location access turns on, wherever it was granted. */
+    fun syncLocationAccess() {
+        val granted = repository.hasLocationAccess()
+        val photo = _photo.value
+        if (granted && !hadLocationAccess && photo != null) readExif(photo)
+        hadLocationAccess = granted
+    }
+
+    private fun readExif(photo: Photo) {
+        // An older read may still be on its way with location hidden.
+        exifJob?.cancel()
+        exifJob = viewModelScope.launch {
             try {
-                _exif.value = repository.getExif(p)
+                _exif.value = repository.getExif(photo)
                 _exifUnreadable.value = false
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                Log.w(TAG, "Failed to reload EXIF: ${e.javaClass.simpleName}")
+                // The file can disappear or be unreadable between query and read.
+                Log.w(TAG, "Failed to read EXIF: ${e.javaClass.simpleName}")
+                if (_exif.value == null) _exifUnreadable.value = true
+                // Let the next check, or another tap on Allow, try again.
+                hadLocationAccess = false
             }
         }
     }
@@ -395,13 +406,15 @@ fun DetailScreen(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            viewModel.reloadExif()
+            viewModel.syncLocationAccess()
         } else {
             // Android stops showing the dialog after repeated refusals, so say
             // why nothing changed.
             scope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.location_denied)) }
         }
     }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.syncLocationAccess() }
 
     val defaultStripMode by viewModel.defaultStripMode.collectAsStateWithLifecycle()
     val notFound by viewModel.notFound.collectAsStateWithLifecycle()

@@ -17,11 +17,13 @@ import com.pureframe.exif.data.local.stripper.pngChunk
 import com.pureframe.exif.data.local.stripper.pngSignature
 import com.pureframe.exif.data.local.stripper.testTiff
 import com.pureframe.exif.data.local.stripper.tiffHeader
+import com.pureframe.exif.data.model.ExportUncheckedException
 import com.pureframe.exif.data.model.ExportVerificationException
 import com.pureframe.exif.data.model.StripMode
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
 
 /** Runs the real ExifInterface; only the Android framework classes under it are stubs. */
 class OutputVerifierTest {
@@ -34,6 +36,13 @@ class OutputVerifierTest {
 
     private fun assertRejected(message: String, data: ByteArray, vararg modes: StripMode) {
         for (mode in modes) assertFails<ExportVerificationException>(message) { verify(data, mode) }
+    }
+
+    /** A copy that cannot be checked is refused as well, but not reported as holding metadata. */
+    private fun assertUnchecked(data: ByteArray, vararg modes: StripMode) {
+        for (mode in modes) {
+            assertFails<ExportUncheckedException>("Clean copy could not be read for verification") { verify(data, mode) }
+        }
     }
 
     private val both = StripMode.entries.toTypedArray()
@@ -137,12 +146,19 @@ class OutputVerifierTest {
 
     @Test
     fun damagedExif_rejected() {
-        assertRejected("Clean copy could not be read for verification", jpeg(exif(hugeMakeTiff)), *both)
-        assertRejected("Clean copy could not be read for verification", png(pngChunk("eXIf", nestedSubIfdsTiff())), *both)
+        assertUnchecked(jpeg(exif(hugeMakeTiff)), *both)
+        assertUnchecked(png(pngChunk("eXIf", nestedSubIfdsTiff())), *both)
+    }
+
+    @Test
+    fun missingCopy_rejected() {
+        assertFails<ExportUncheckedException>("Clean copy could not be read for verification") {
+            OutputVerifier.verify(File(folder.root, "missing"), StripMode.ALL)
+        }
     }
 
     @Test
     fun truncatedCopy_rejectedInAll() {
-        assertRejected("Clean copy could not be read for verification", png().copyOf(40), StripMode.ALL)
+        assertUnchecked(png().copyOf(40), StripMode.ALL)
     }
 }

@@ -3,6 +3,7 @@ package com.pureframe.exif.data.local
 import androidx.exifinterface.media.ExifInterface
 import com.pureframe.exif.data.local.stripper.MetadataScanner
 import com.pureframe.exif.data.local.stripper.OrientationExif
+import com.pureframe.exif.data.model.ExportUncheckedException
 import com.pureframe.exif.data.model.ExportVerificationException
 import com.pureframe.exif.data.model.StripMode
 import java.io.File
@@ -50,9 +51,17 @@ internal object OutputVerifier {
 
     private val LOCATION_BLOCK_TAGS = listOf(ExifInterface.TAG_XMP, ExifInterface.TAG_MAKER_NOTE)
 
-    /** @throws ExportVerificationException if forbidden metadata remains in [file]. */
+    /**
+     * @throws ExportVerificationException if forbidden metadata remains in [file].
+     * @throws ExportUncheckedException if [file] cannot be read, or in "Remove All Metadata" mode its structure is broken.
+     */
     fun verify(file: File, mode: StripMode) {
-        if (FileInputStream(file).use { MetadataScanner.containsXmp(it) }) {
+        val hasXmp = try {
+            FileInputStream(file).use { MetadataScanner.containsXmp(it) }
+        } catch (_: IOException) {
+            throw ExportUncheckedException("Clean copy could not be read for verification")
+        }
+        if (hasXmp) {
             throw ExportVerificationException("XMP packet found in clean copy")
         }
 
@@ -61,10 +70,10 @@ internal object OutputVerifier {
         } catch (_: IOException) {
             // ExifInterface handles parse errors itself, so this means the copy
             // could not be read at all, and an unread copy is not a verified one.
-            throw ExportVerificationException("Clean copy could not be read for verification")
+            throw ExportUncheckedException("Clean copy could not be read for verification")
         } catch (_: VirtualMachineError) {
             // GPS Only keeps damaged tags, and ExifInterface can run out of memory or stack on them.
-            throw ExportVerificationException("Clean copy could not be read for verification")
+            throw ExportUncheckedException("Clean copy could not be read for verification")
         }
         if (exif.latLong != null || GPS_TAGS.any { exif.getAttribute(it) != null }) {
             throw ExportVerificationException("GPS data found in clean copy")
@@ -84,7 +93,7 @@ internal object OutputVerifier {
         val blocks = try {
             FileInputStream(file).use { MetadataScanner.exifBlocks(it) }
         } catch (_: IOException) {
-            throw ExportVerificationException("Clean copy could not be read for verification")
+            throw ExportUncheckedException("Clean copy could not be read for verification")
         }
         if (blocks.size > 1 || blocks.any { !OrientationExif.isOrientationOnly(it) }) {
             throw ExportVerificationException("EXIF data found in clean copy")
